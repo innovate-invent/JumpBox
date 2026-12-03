@@ -1,0 +1,54 @@
+Run the command named by the file when it ends in .com or .exe.
+
+--- a/lib/portability.c
++++ b/lib/portability.c
+@@ -525,6 +525,19 @@
+   errno = err;
+ 
+   return result;
++}
++
++// Basename of a command path without any executable suffix, which Windows
++// needs in order to run the file. Result is malloced.
++char *command_basename(char *path)
++{
++  char *name = xstrdup(getbasename(path));
++  int len = strlen(name);
++
++  if (len>4 && (!strcasecmp(name+len-4, ".com")
++    || !strcasecmp(name+len-4, ".exe"))) name[len-4] = 0;
++
++  return name;
+ }
+ #endif
+ 
+--- a/lib/portability.h
++++ b/lib/portability.h
+@@ -66,6 +66,7 @@
+ 
+ int mknodat(int, const char*, mode_t, dev_t);
+ #define mknod(path, mode, dev) mknodat(AT_FDCWD, path, mode, dev)
++char *command_basename(char *path);
+ 
+ // Cosmopolitan has no xattr calls.
+ #include <errno.h>
+@@ -79,6 +80,8 @@
+   { errno = ENOTSUP; return -1; }
+ static inline ssize_t xattr_fset(int fd, const char *name, const void *value,
+   size_t size, int flags) { errno = ENOTSUP; return -1; }
++#else
++#define command_basename(path) basename(path)
+ #endif
+ 
+ #ifndef AT_FDCWD             // Kernel commit 5590ff0d5528 2006
+--- a/main.c
++++ b/main.c
+@@ -312,7 +312,7 @@
+   // (Leave toys.which null to disable suid return logic.)
+   // Try dereferencing symlinks until we hit a recognized name
+   while (s) {
+-    char *ss = basename(s);
++    char *ss = command_basename(s);
+     struct toy_list *tl = toy_find(ss);
+ 
+     if (tl==toy_list && s!=toys.argv[1]) unknown(ss);

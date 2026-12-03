@@ -1,0 +1,43 @@
+# Runs in the test container; expects the APE in /out.
+cp /out/toybox.com /tmp/toybox; cd /tmp; T=/tmp/toybox; file $T
+$T | wc -w; $T
+echo "--- tests"
+t(){ r=$(eval "$2" 2>&1); [ "$r" = "$3" ] && echo "ok $1" || echo "FAIL $1: got [$r] want [$3]"; }
+mkdir d; printf 'b\na\nc\n' > d/f; ln -s f d/l
+t cat "$T cat d/f | head -1" b
+t sort "$T sort d/f | tr '\n' ' '" "a b c "
+t sed "echo hello | $T sed 's/l*o/X/'" heX
+t grep "$T grep -c a d/f" 1
+t find "$T find d -name f" d/f
+t ls "$T ls d | tr '\n' ' '" "f l "
+t stat "$T stat -c %s d/f" 6
+t readlink "$T readlink d/l" f
+t sha256 "$T sha256sum d/f | cut -c1-64" "$(sha256sum d/f | cut -c1-64)"
+t md5 "$T md5sum d/f | cut -c1-32" "$(md5sum d/f | cut -c1-32)"
+t cp "$T cp -a d e && cmp d/f e/f && echo y" y
+t tar "$T tar cf x.tar d && tar tf x.tar | wc -l" 3
+t untar "mkdir u; $T tar xf x.tar -C u && cat u/d/f | head -1" b
+t tgz "$T tar czf x.tgz d && tar tzf x.tgz | wc -l" 3
+t gzip "echo hi | $T gzip | gzip -d" hi
+t xargs "echo a b | $T xargs -n1 echo | wc -l" 2
+t date "$T date -u -d @0 +%Y" 1970
+t mv "$T mv e g && ls -d g" g
+t rm "$T rm -r g && [ ! -e g ] && echo y" y
+t timeout "$T timeout 1 sleep 5; echo \$?" 124
+t kill "$T kill -l | wc -l | grep -q . && echo y" y
+t patch "printf '%s\n' '--- d/f' '+++ d/f' '@@ -1,3 +1,3 @@' '-b' '+B' ' a' ' c' | $T patch -p0 >/dev/null; head -1 d/f" B
+t tail "$T tail -n1 d/f" c
+t env "X=1 $T printenv X" 1
+ln -s $T wc; t argv0 "printf 'a\n' | ./wc -l" 1
+cp $T echo.com; t argv0com "./echo.com hi" hi
+t split "$T seq 5 | $T split -l2 - s && ls s* | wc -l" 3
+# mkfifo, device nodes, dispatch, timezones, tail -f
+t mkfifo "$T mkfifo -m 600 pp && $T stat -c '%F %a' pp" "FIFO (named pipe) 600"
+t fifoio "(echo via > pp &) ; $T cat pp" via
+t cpfifo "$T cp -a pp pq && $T test -p pq && echo y" y
+t tarfifo "$T tar cf pf.tar pp && mkdir pd && $T tar xf pf.tar -C pd && $T test -p pd/pp && echo y" y
+cp $T echo.exe; t argv0exe "./echo.exe hi" hi
+cp $T ECHO.COM; t selfcom "cp $T toybox.com; ./toybox.com echo hi" hi
+t unknown "$T nosuch.com 2>&1 | grep -c Unknown" 1
+t berlin "TZ=Europe/Berlin $T date -d @0 +%Z" CET
+t kolkata "TZ=Asia/Kolkata $T date -d @0 +%H:%M" 05:30

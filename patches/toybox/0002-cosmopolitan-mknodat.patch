@@ -1,0 +1,89 @@
+Create FIFOs and device nodes. Cosmopolitan 4.0.2 refuses FIFOs in mknod()
+and declares no mknodat().
+
+--- a/lib/portability.c
++++ b/lib/portability.c
+@@ -392,6 +392,9 @@
+   return result;
+ }
+ 
++#endif
++
++#ifdef __APPLE__
+ // As of 10.15, macOS offers an fcntl F_PREALLOCATE rather than fallocate()
+ // or posix_fallocate() calls. The fcntl only (as the name implies)
+ // pre-allocates, so we also need to ftruncate() afterwards.
+@@ -407,6 +410,61 @@
+   if (fcntl(fd, F_PREALLOCATE, &f) == -1) result = errno;
+   else if (ftruncate(fd, maxof(offset+length, fdlength(fd)))) result = errno;
+   errno = e;
++  return result;
++}
++#endif
++
++#ifdef __COSMOPOLITAN__
++#include <cosmo.h>
++
++// Cosmopolitan's internal system call wrappers (4.0.2, libc/sysv/syscalls.sh).
++// Each fails with ENOSYS on an OS without that call: mknodat is missing from
++// macOS, mkfifo and mknod from Linux on arm64.
++int sys_mknodat(int, const char *, unsigned, unsigned long);
++int sys_mknod(const char *, unsigned, unsigned long);
++int sys_mkfifo(const char *, unsigned);
++
++// Cosmopolitan's mknod() (4.0.2, libc/calls/mknod.c) always refuses FIFOs, and
++// tests the type with & so S_IFBLK (which contains the S_IFDIR bit) makes a
++// directory. Recheck whether this is still needed when upgrading.
++int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
++{
++  int fd, old_dirfd, result, err;
++
++  if (!(mode&S_IFMT) || S_ISREG(mode)) {
++    fd = openat(dirfd, path, O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC, mode&07777);
++    if (fd == -1) return -1;
++    close(fd);
++
++    return 0;
++  }
++  if (IsWindows()) {
++    errno = ENOTSUP;
++
++    return -1;
++  }
++  if (!sys_mknodat(dirfd, path, mode, dev)) return 0;
++  if (errno != ENOSYS) return -1;
++
++  // No mknodat: fchdir to dirfd and back around the plain call.
++  if (dirfd == AT_FDCWD)
++    return S_ISFIFO(mode) ? sys_mkfifo(path, mode&07777)
++      : sys_mknod(path, mode, dev);
++  if ((old_dirfd = open(".", O_RDONLY|O_CLOEXEC)) == -1) return -1;
++  if (fchdir(dirfd) == -1) {
++    err = errno;
++    close(old_dirfd);
++    errno = err;
++
++    return -1;
++  }
++  result = S_ISFIFO(mode) ? sys_mkfifo(path, mode&07777)
++    : sys_mknod(path, mode, dev);
++  err = errno;
++  if (fchdir(old_dirfd) == -1) perror_exit("mknodat couldn't return");
++  close(old_dirfd);
++  errno = err;
++
+   return result;
+ }
+ #endif
+--- a/lib/portability.h
++++ b/lib/portability.h
+@@ -63,6 +63,9 @@
+ 
+ #ifdef __COSMOPOLITAN__
+ #include <sys/sysmacros.h>
++
++int mknodat(int, const char*, mode_t, dev_t);
++#define mknod(path, mode, dev) mknodat(AT_FDCWD, path, mode, dev)
+ 
+ // Cosmopolitan has no xattr calls.
+ #include <errno.h>

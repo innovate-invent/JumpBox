@@ -1,0 +1,70 @@
+Implement the file notification that tail -f uses, by polling.
+
+--- a/lib/portability.c
++++ b/lib/portability.c
+@@ -264,6 +264,65 @@
+ 
+       return not->fds[2*i+1];
+     }
++  }
++}
++#elif defined(__COSMOPOLITAN__)
++
++#ifndef XNOTIFY_POLL_MS
++#define XNOTIFY_POLL_MS 100 // ms between checks
++#endif
++
++// No notification API common to every supported OS, so poll for files whose
++// size has grown past the read position.
++struct xnotify *xnotify_init(int max)
++{
++  struct xnotify *not = xzalloc(sizeof(struct xnotify));
++
++  not->max = max;
++  not->paths = xmalloc(max * sizeof(char *));
++  not->fds = xmalloc(max * sizeof(int));
++
++  return not;
++}
++
++int xnotify_add(struct xnotify *not, int fd, char *path)
++{
++  if (not->count == not->max) error_exit("xnotify_add overflow");
++
++  // Pipes and ttys have no size to poll.
++  if (lseek(fd, 0, SEEK_CUR) == -1) return -1;
++  not->paths[not->count] = path;
++  not->fds[not->count++] = fd;
++
++  return 0;
++}
++
++int xnotify_wait(struct xnotify *not, char **path)
++{
++  struct stat st;
++  struct timespec oldest;
++  int i, found;
++
++  if (!not->count) xexit();
++  for (;;) {
++    // If several files grew since the last check, report the earliest first.
++    for (i = 0, found = -1; i<not->count; i++) {
++      if (fstat(not->fds[i], &st)) perror_exit("%s", not->paths[i]);
++      if (st.st_size <= lseek(not->fds[i], 0, SEEK_CUR)) continue;
++      if (found == -1 || st.st_mtim.tv_sec < oldest.tv_sec
++        || (st.st_mtim.tv_sec == oldest.tv_sec
++          && st.st_mtim.tv_nsec < oldest.tv_nsec))
++      {
++        found = i;
++        oldest = st.st_mtim;
++      }
++    }
++    if (found != -1) {
++      *path = not->paths[found];
++
++      return not->fds[found];
++    }
++    msleep(XNOTIFY_POLL_MS);
+   }
+ }
+ #else

@@ -1,0 +1,8 @@
+FROM docker.io/library/debian@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392
+RUN rm -f /etc/apt/apt.conf.d/docker-clean
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make bash file gzip unzip patch python3 procps xz-utils
+COPY cosmocc-4.0.2.zip /tmp/cosmocc.zip
+COPY zig-x86_64-linux-0.17.1.tar.xz /tmp/zig.tar.xz
+RUN mkdir /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
+RUN mkdir /opt/cosmocc && cd /opt/cosmocc && unzip -q /tmp/cosmocc.zip
+ENV PATH=/opt/cosmocc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

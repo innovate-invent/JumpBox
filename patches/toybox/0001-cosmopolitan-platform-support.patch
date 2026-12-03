@@ -1,0 +1,88 @@
+Let toybox build with Cosmopolitan: device numbers, filesystem type
+names, unsupported extended attributes and an unsupported mount list.
+
+--- a/lib/portability.c
++++ b/lib/portability.c
+@@ -166,6 +166,11 @@
+ 
+   return mtlist;
+ }
++#elif defined(__COSMOPOLITAN__)
++struct mtab_list *xgetmountlist(char *path)
++{
++  error_exit("mount list not supported");
++}
+ #else
+ #error
+ #endif
+@@ -368,6 +373,8 @@
+ #elif defined(__IsBSD__)
+ #warning no xattr support in BSD
+ // No xattr for bsd
++#elif defined(__COSMOPOLITAN__)
++// No xattr support
+ #else
+ #error
+ #endif
+@@ -521,7 +528,7 @@
+   return ((dev&0xfff00000)>>12)|(dev&0xff);
+ #elif defined(__APPLE__)
+   return dev&0xffffff;
+-#elif defined(__IsBSD__)
++#elif defined(__IsBSD__) || defined(__COSMOPOLITAN__)
+   return minor(dev);
+ #else
+ #error
+@@ -535,7 +542,7 @@
+   return (dev&0xfff00)>>8;
+ #elif defined(__APPLE__)
+   return (dev>>24)&0xff;
+-#elif defined(__IsBSD__)
++#elif defined(__IsBSD__) || defined(__COSMOPOLITAN__)
+   return major(dev);
+ #else
+ #error
+@@ -549,7 +556,7 @@
+   return (minor&0xff)|((major&0xfff)<<8)|((minor&0xfff00)<<12);
+ #elif defined(__APPLE__)
+   return (minor&0xffffff)|((major&0xff)<<24);
+-#elif defined(__IsBSD__)
++#elif defined(__IsBSD__) || defined(__COSMOPOLITAN__)
+   return makedev(major, minor);
+ #else
+ #error
+@@ -559,7 +566,7 @@
+ 
+ char *fs_type_name(struct statfs *statfs)
+ {
+-#if defined(__APPLE__) || defined(__IsBSD__)
++#if defined(__APPLE__) || defined(__IsBSD__) || defined(__COSMOPOLITAN__)
+   // macOS has an `f_type` field, but assigns values dynamically as filesystems
+   // are registered. They do give you the name directly though, so use that.
+   return statfs->f_fstypename;
+--- a/lib/portability.h
++++ b/lib/portability.h
+@@ -60,6 +60,23 @@
+ 
+ // Various constants old build environments (or glibc, hiding behind
+ // _GNU_SOURCE) might not have even if kernel does.
++
++#ifdef __COSMOPOLITAN__
++#include <sys/sysmacros.h>
++
++// Cosmopolitan has no xattr calls.
++#include <errno.h>
++static inline ssize_t xattr_get(const char *path, const char *name, void *value,
++  size_t size) { errno = ENOTSUP; return -1; }
++static inline ssize_t xattr_lget(const char *path, const char *name,
++  void *value, size_t size) { errno = ENOTSUP; return -1; }
++static inline ssize_t xattr_fget(int fd, const char *name, void *value,
++  size_t size) { errno = ENOTSUP; return -1; }
++static inline ssize_t xattr_flist(int fd, char *list, size_t size)
++  { errno = ENOTSUP; return -1; }
++static inline ssize_t xattr_fset(int fd, const char *name, const void *value,
++  size_t size, int flags) { errno = ENOTSUP; return -1; }
++#endif
+ 
+ #ifndef AT_FDCWD             // Kernel commit 5590ff0d5528 2006
+ #define AT_FDCWD -100

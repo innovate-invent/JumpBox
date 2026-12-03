@@ -1,0 +1,30 @@
+#!/bin/bash
+# Runs inside the build container: patch a copy of toybox, build the APE and
+# embed a prebuilt Apple Silicon loader. Expects the project at /src (read-only)
+# and an output directory at /out.
+set -e
+BIN=/opt/cosmocc/bin
+cp -r /src/toybox /tmp/toybox
+cd /tmp/toybox
+for p in /src/patches/toybox/*.patch; do patch -s -p1 < "$p"; done
+. /src/scripts/cosmo-flags.sh
+export CC=cosmocc HOSTCC=gcc NOSTRIP=1 LDOPTIMIZE=-Wl,--gc-sections
+KCONFIG_ALLCONFIG=/src/config/portable.config scripts/genconfig.sh -n > /dev/null
+OUTNAME=toybox.com CPUS=$(($(nproc) - 1)) scripts/make.sh
+
+# Cosmopolitan's stub compiles its loader with cc on Apple Silicon. Link again
+# with a stub that extracts a compiled one. cosmocc 4.0.2 passes these same
+# arguments to apelink, but splits extra ones on spaces.
+mkdir /tmp/loader
+export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-global ZIG_LOCAL_CACHE_DIR=/tmp/zig-local
+/opt/zig/zig cc -target aarch64-macos.14.0 -w -O1 -s -o /tmp/loader/ape-m1 $BIN/ape-m1.c
+U=generated/unstripped
+$BIN/apelink -l $BIN/ape-x86_64.elf -l $BIN/ape-aarch64.elf -M $BIN/ape-m1.c \
+  -S "$(cat /src/scripts/macos-loader/stub.sh)" \
+  -o /tmp/toybox.com $U/toybox.com.dbg $U/toybox.aarch64.elf
+python3 -I /src/scripts/macos-loader/embed.py /tmp/toybox.com /tmp/loader/ape-m1
+$BIN/pecheck /tmp/toybox.com
+cp /tmp/toybox.com /out/toybox.com
+cp /tmp/loader/ape-m1 /out/ape-m1
+cp $BIN/ape-m1.c /out/ape-m1.c
+sha256sum /out/toybox.com
