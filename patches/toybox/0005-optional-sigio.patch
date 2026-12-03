@@ -1,0 +1,15 @@
+Name SIGIO only where it is defined: Cosmopolitan's development branch
+leaves it out on purpose.
+
+--- a/lib/portability.c
++++ b/lib/portability.c
+@@ -555,7 +555,10 @@
+   // Non-POSIX signals that cause termination
+-  SIGNIFY(PROF), SIGNIFY(IO),
++  SIGNIFY(PROF),
++#ifdef SIGIO
++  SIGNIFY(IO),
++#endif
+   // signals only present/absent on some targets (mips and macos)
+ #ifdef SIGEMT
+   SIGNIFY(EMT),

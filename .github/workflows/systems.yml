@@ -1,0 +1,87 @@
+# Build with the released cosmocc and with Cosmopolitan's development branch,
+# without and with our fixes, then run every Windows and macOS check on each.
+# macOS runners are scarce, so all macOS checks share one job.
+name: Systems
+# A workflow can be run by hand only once it is on the default branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: [cosmopolitan-dev]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: release
+            commit: ''
+          - name: dev-unmodified
+            commit: adc7a323a365228068cafcd7260189de232cd2c0
+          - name: dev-fixed
+            commit: submodule
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build Cosmopolitan
+        if: matrix.commit != ''
+        env:
+          COMMIT: ${{ matrix.commit }}
+        run: |
+          if [ "$COMMIT" != submodule ]; then
+            git -C cosmopolitan fetch --depth 1 origin "$COMMIT"
+            git -C cosmopolitan checkout -q "$COMMIT"
+          fi
+          git -C cosmopolitan log -1 --format='%H %s'
+          make cosmocc > cosmocc.log 2>&1 || { tail -30 cosmocc.log | cut -c1-300; exit 1; }
+      - run: make portable feasibility ${{ matrix.commit != '' && 'COSMOCC_DIR=build/cosmo/work/cosmocc' || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-${{ matrix.name }}
+          path: build/out/
+  windows:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [release, dev-unmodified, dev-fixed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portable-${{ matrix.name }}
+          path: out
+      - shell: pwsh
+        run: ./tests/windows.ps1 out
+  macos:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: portable-*
+          path: out
+      - run: |
+          rc=0
+          for d in out/portable-*; do
+            echo "=== $d"
+            chmod 755 "$d"/*
+            bash tests/macos.sh "$d" || rc=1
+            "$d/ape-m1" "$d/probe.com" || rc=1
+          done
+          exit $rc

@@ -2,3 +2,8 @@
 	path = toybox
 	url = https://github.com/landley/toybox.git
 	shallow = true
+[submodule "cosmopolitan"]
+	path = cosmopolitan
+	url = https://github.com/innovate-invent/cosmopolitan.git
+	shallow = true
+	branch = jumpbox

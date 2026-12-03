@@ -24,10 +24,13 @@ The result is `build/out/toybox.com`.
 | `COSMOCC_URL` | the GitHub release | Where to fetch cosmocc; the checksum in `checksums/` must match |
 | `ZIG_URL` | ziglang.org | Where to fetch Zig, which compiles the Apple Silicon loader; the checksum must match |
 | `XNOTIFY_POLL_MS` | `100` ms | Compile-time interval of `tail -f` polling, set in `CFLAGS` by `scripts/cosmo-flags.sh` |
+| `COSMOCC_DIR` | none | Another cosmocc to build with, such as `build/cosmo/work/cosmocc` from `make cosmocc` |
+| `COSMO_WORK` | `build/cosmo/work` | Where `make cosmocc` builds the `cosmopolitan/` submodule |
 
 ### Build Inputs
 
 - `toybox/`: submodule, pinned. `patches/toybox/` is applied in order to a copy.
+- `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows; used only through `COSMOCC_DIR`.
 - `config/portable.config`: the toybox configuration.
 - `checksums/`: the checksums of cosmocc (recorded by this project; no published value was found) and Zig (from ziglang.org).
 
