@@ -91,21 +91,37 @@ Direct 'PowerShell running it' "powershell -c `"toybox.exe sha256sum`" < `"$big`
 Direct 'minishell running it' "minishell.exe -c `"run toybox.exe sha256sum`" < `"$big`""
 Direct 'cosmo exit 7' 'minishell.exe -c "exit 7"'
 Direct 'native exit 7' 'exit 7'
+function Compare-Bytes($label, $file) {
+  $a = [IO.File]::ReadAllBytes($big); $b = [IO.File]::ReadAllBytes($file)
+  $n = [Math]::Min($a.Length, $b.Length); $k = 0
+  while ($k -lt $n -and $a[$k] -eq $b[$k]) { $k++ }
+  $same = ($k -eq $a.Length -and $a.Length -eq $b.Length)
+  "  [$label] sent $($a.Length) got $($b.Length) same $same first difference at $k"
+}
+"-- pipe to a native program, without SSH"
+Copy-Item "$Out\pipeprobe.com" "$work\pipeprobe.exe" -Force
+$cat = '/C/Program Files/Git/usr/bin/cat.exe'
+foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
+  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$cat`""
+  Compare-Bytes "$kind $mode" "$work\got.bin"
+} }
+Timed 60 "$work\pipeprobe.exe" "pipe block `"$big`" got.bin `"$work\toybox.exe`" cat"
+Compare-Bytes 'pipe block, cosmo child' "$work\got.bin"
 Serve "$unixWork/minishell.exe" {
   Ssh 'exit 7'
   Ssh 'count' $big
-  Ssh 'run toybox.exe sha256sum' $big
-  Ssh 'run cmd.exe /c exit 7'
+  Ssh "run $unixWork/toybox.exe sha256sum" $big
+  Ssh 'run /C/Windows/System32/cmd.exe /c exit 7'
 }
 Serve '/C/Program Files/Git/bin/bash.exe' {
   Ssh 'exit 7'
-  Ssh 'sha256sum' $big
-  Ssh 'toybox.exe sha256sum' $big
+  Ssh "`"cat > $($work -replace '\\','/')/ssh.bin`"" $big
+  Compare-Bytes 'bash cat over SSH' "$work\ssh.bin"
+  Ssh "`"$($work -replace '\\','/')/toybox.exe sha256sum`"" $big
 }
 Serve '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' {
   Ssh 'exit 7'
-  Ssh 'toybox.exe wc -c' $big
-  Ssh 'toybox.exe sha256sum' $big
+  Ssh "$work\toybox.exe sha256sum" $big
 }
 "$script:failures failed"
 exit [int]($script:failures -gt 0)

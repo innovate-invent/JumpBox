@@ -4,6 +4,7 @@
 set -e
 cosmocc -Os -mcosmo -w -o /out/probe.com /src/tests/feasibility/probe.c
 cosmocc -Os -w -o /out/minishell.com /src/tests/feasibility/minishell.c
+cosmocc -Os -w -o /out/pipeprobe.com /src/tests/feasibility/pipeprobe.c
 mkdir /tmp/dropbear
 tar -xjf /downloads/dropbear-2026.94.tar.bz2 -C /tmp/dropbear --strip-components=1
 cd /tmp/dropbear
