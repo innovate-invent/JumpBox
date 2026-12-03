@@ -77,7 +77,7 @@ function Serve($shell, [scriptblock]$commands) {
   $env:SHELL = $shell
   "-- session shell: $shell"
   # -e passes on the environment: PowerShell needs SystemRoot.
-  $d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -e -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
+  $d = Start-Process "$work\dropbear.exe" -ArgumentList "-F -E -e -p 127.0.0.1:2222 -r hk -D $unixWork/home/.ssh" -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
   Start-Sleep 5
   & $commands
   if (-not $d.HasExited) { $d.Kill() }
@@ -109,6 +109,8 @@ foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock')
 foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
   Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$work\toybox.exe`" cat"
   Compare-Bytes "cosmo child, $kind $mode" "$work\got.bin"
+  Timed 120 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$work\minishell.exe`" -c slowcopy"
+  Compare-Bytes "slow cosmo child, $kind $mode" "$work\got.bin"
 } }
 Serve "$unixWork/minishell.exe" {
   Ssh 'exit 7'

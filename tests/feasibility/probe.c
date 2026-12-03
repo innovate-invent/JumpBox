@@ -6,7 +6,9 @@
 #include <poll.h>
 #include <pty.h>
 #include <spawn.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -53,6 +55,33 @@ static void probe_spawn(void) {
   }
   close(p[0]);
   report("spawn", !err && n > 0 && strstr(buf, "spawned"), err ? strerror(err) : buf);
+}
+
+// How a child's end is reported: its exit code, or the signal that killed it.
+static void probe_status(void) {
+  extern char **environ;
+  char *win[] = {"/C/Windows/System32/cmd.exe", "/c", "exit 7", 0};
+  char *nix[] = {"/bin/sh", "-c", "exit 7", 0};
+  char **argv = IsWindows() ? win : nix, why[32];
+  int pid, status = -1;
+
+  if (!posix_spawn(&pid, argv[0], 0, 0, argv, environ)) waitpid(pid, &status, 0);
+  snprintf(why, sizeof(why), "wait status %#x", status);
+  report("native-exit-code", WIFEXITED(status) && WEXITSTATUS(status) == 7, why);
+
+  status = -1;
+  if (!(pid = fork())) for (;;) pause();
+  usleep(100000); // 100000 us
+  kill(pid, SIGKILL);
+  waitpid(pid, &status, 0);
+  snprintf(why, sizeof(why), "wait status %#x", status);
+  report("killed-child", WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL, why);
+
+  status = -1;
+  if (!(pid = fork())) abort();
+  waitpid(pid, &status, 0);
+  snprintf(why, sizeof(why), "wait status %#x", status);
+  report("aborted-child", WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, why);
 }
 
 // Wait on a pipe and a socket in one poll() call.
@@ -110,6 +139,7 @@ static void probe_macos(void) {
 int main(void) {
   probe_fork();
   probe_spawn();
+  probe_status();
   probe_poll();
   probe_sockets();
   probe_pty();
