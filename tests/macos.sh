@@ -1,0 +1,41 @@
+#!/bin/bash
+# Runs on an Apple Silicon Mac: start the APE with no C compiler on PATH.
+# Usage: macos.sh DIR, where DIR holds toybox.com, ape-m1 and ape-m1.c.
+out=$(cd "$1" && pwd)
+work=$(mktemp -d)
+failures=0
+check() {
+  if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$2] want [$3]"; failures=$((failures + 1)); fi
+}
+sw_vers; uname -m; csrutil status; shasum -a 256 "$out"/*
+chmod 755 "$out/toybox.com" "$out/ape-m1"
+mkdir "$work/bin"
+for c in sh bash dd gzip mkdir chmod mv uname cat; do ln -s "$(command -v $c)" "$work/bin/$c"; done
+# Run with a bare environment: $1 is the home directory, the rest the command.
+bare() { home=$1; shift; mkdir -p "$home"; env -i PATH="$work/bin" HOME="$home" TMPDIR="$home/" "$@" 2>&1; }
+
+check no-cc "$(bare "$work/h0" sh -c 'type cc >/dev/null 2>&1 && echo yes || echo no')" no
+codesign -dvv "$out/ape-m1" 2>&1
+check loader-signature "$(codesign -v "$out/ape-m1" 2>&1 && echo valid)" valid
+# The loader on its own, then compiled here by Apple's clang for comparison.
+check zig-loader "$(bare "$work/h1" "$out/ape-m1" "$out/toybox.com" echo hi)" hi
+cc -w -O -o "$work/apple-m1" "$out/ape-m1.c"
+check apple-loader "$(bare "$work/h2" "$work/apple-m1" "$out/toybox.com" echo hi)" hi
+# The whole file, extracting its loader.
+for s in sh bash; do check "start-$s" "$(bare "$work/h-$s" $s "$out/toybox.com" echo hi)" hi; done
+check direct "$(bare "$work/h3" bash -c '"$0" echo hi' "$out/toybox.com")" hi
+check cached "$(bare "$work/h3" bash -c '"$0" echo again' "$out/toybox.com")" again
+check direct-zsh "$(bare "$work/h4" /bin/zsh -c '"$0" echo hi' "$out/toybox.com")" hi
+cmp "$work/h3/.ape-1.10" "$out/ape-m1"; check extracted "$?" 0
+# As a browser download would be.
+cp "$out/toybox.com" "$work/toybox"; xattr -w com.apple.quarantine '0081;00000000;Test;' "$work/toybox"
+check quarantined "$(bare "$work/h5" bash "$work/toybox" echo hi)" hi
+T="$work/h3/.ape-1.10 $out/toybox.com"
+check sha256 "$($T sha256sum "$out/ape-m1.c" | cut -c1-64)" "$(shasum -a 256 "$out/ape-m1.c" | cut -c1-64)"
+check timezone "$(TZ=Europe/Berlin $T date -d @0 +%Z 2>&1)" CET
+cd "$work"; check mkfifo "$($T mkfifo pp 2>&1; [ -p pp ] && echo fifo)" fifo
+echo a > tf; ($T tail -f tf > tail.out 2>&1 & p=$!; sleep 1; echo b >> tf; sleep 1; kill $p)
+check tail-f "$(tr '\n' ' ' < tail.out)" "a b "
+check tar "$($T tar cf x.tar tf 2>&1 && $T tar tf x.tar 2>&1)" tf
+echo "$failures failed"
+[ "$failures" = 0 ]
