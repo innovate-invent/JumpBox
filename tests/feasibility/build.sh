@@ -7,6 +7,12 @@ mkdir /tmp/dropbear
 tar -xjf /downloads/dropbear-2026.94.tar.bz2 -C /tmp/dropbear --strip-components=1
 cd /tmp/dropbear
 cp /src/tests/feasibility/localoptions.h .
+# For this experiment only: accept a shell that isn't in /etc/shells, and log
+# authorized_keys permissions without refusing them. Neither exists on Windows.
+grep -q 'setusershell();' src/svr-auth.c
+sed -i 's/^\tsetusershell();/\tgoto goodshell;/' src/svr-auth.c
+grep -q 'failure perms/owner' src/svr-authpubkey.c
+sed -i '/failure perms\/owner/{n;s/return DROPBEAR_FAILURE;/return DROPBEAR_SUCCESS;/}' src/svr-authpubkey.c
 export CC=cosmocc AR=cosmoar RANLIB=true CFLAGS="-Os -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--gc-sections"
 ./configure --host=x86_64-linux --disable-zlib --disable-wtmp --disable-lastlog --disable-utmp \
   --disable-utmpx --disable-wtmpx --disable-harden --enable-bundled-libtom --disable-pam --disable-shadow > /tmp/configure.log 2>&1

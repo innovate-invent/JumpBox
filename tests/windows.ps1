@@ -61,11 +61,14 @@ $env:HOME = "$unixWork/home"; $env:USER = $env:USERNAME
 $env:SHELL = '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 $d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
 Start-Sleep 5
-foreach ($c in 'echo remote', 'exit 7') {
+foreach ($c in 'echo remote', 'exit 7', '[Console]::Error.WriteLine(5)') {
   "ssh: $c"
   $r = Timed 40 'ssh.exe' "-p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 `"$c`""
   $r
 }
+"upload:"; (Get-FileHash "$Out\toybox.com").Hash
+$r = Timed 60 'cmd.exe' "/c ssh.exe -p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 $unixWork/toybox.exe sha256sum < `"$Out\toybox.com`""
+$r
 if (-not $d.HasExited) { $d.Kill() }
 "server log:"; Get-Content "$work\db.out", "$work\db.err" -ErrorAction SilentlyContinue
 "$script:failures failed"

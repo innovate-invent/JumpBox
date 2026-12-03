@@ -39,4 +39,4 @@ jobs:
         with:
           name: portable
           path: out
-      - run: chmod 755 out/ape-m1 && out/ape-m1 out/probe.com
+      - run: chmod 755 out/* && out/ape-m1 out/probe.com
