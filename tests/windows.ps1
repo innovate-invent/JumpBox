@@ -13,8 +13,9 @@ function Check($name, $got, $want) {
 function Timed($seconds, $file, $arguments) {
   # Run with a limit, returning standard output and error.
   $o = "$work\o.txt"; $e = "$work\e.txt"
-  $p = Start-Process $file -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+  $null = $p = Start-Process $file -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
   if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); return "TIMED OUT $(Get-Content $o -Raw)$(Get-Content $e -Raw)" }
+  $script:status = $p.ExitCode
   return "$(Get-Content $o -Raw)$(Get-Content $e -Raw)"
 }
 [System.Environment]::OSVersion.VersionString
@@ -59,12 +60,13 @@ icacls "$work\ck" /inheritance:r /grant "$($env:USERNAME):F" | Out-Null
 $unixWork = '/' + ($work.Substring(0,1)) + ($work.Substring(2) -replace '\\','/')
 $env:HOME = "$unixWork/home"; $env:USER = $env:USERNAME
 $env:SHELL = '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-$d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
+# -e passes on the environment: PowerShell needs SystemRoot.
+$d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -e -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
 Start-Sleep 5
 foreach ($c in 'echo remote', 'exit 7', '[Console]::Error.WriteLine(5)') {
   "ssh: $c"
   $r = Timed 40 'ssh.exe' "-p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 `"$c`""
-  $r
+  $r; "status $script:status"
 }
 "upload:"; (Get-FileHash "$Out\toybox.com").Hash
 $r = Timed 60 'cmd.exe' "/c ssh.exe -p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 $unixWork/toybox.exe sha256sum < `"$Out\toybox.com`""
