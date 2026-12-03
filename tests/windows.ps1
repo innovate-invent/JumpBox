@@ -43,7 +43,9 @@ Check 'tar-list' ((Timed 30 $T 'tar tf x.tar') -replace "\s+", ' ') 'f g'
 Check 'absolute-path' (Timed 30 $T "cat `"$($work -replace '\\','/')/f`"").Trim().Split("`n")[0] 'b'
 Check 'timezone' (Timed 30 $T 'date -u -d @0 +%Y') '1970'
 $env:TZ = 'Europe/Berlin'; Check 'zone-name' (Timed 30 $T 'date -d @0 +%Z') 'CET'; Remove-Item Env:TZ
-Check 'xargs' (Timed 30 $T 'xargs -a f -n1 echo' ) ''
+$env:PATH = "$work;$env:PATH"
+[IO.File]::WriteAllText("$work\words", "a`nb`n")
+Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'
 Check 'timeout' (Timed 30 $T 'timeout 1 sleep 5') ''
 Check 'uname' (Timed 30 $T 'uname -m') 'x86_64'
 "--- probe"
@@ -59,19 +61,51 @@ Copy-Item "$work\ck.pub" "$work\home\.ssh\authorized_keys" -Force
 icacls "$work\ck" /inheritance:r /grant "$($env:USERNAME):F" | Out-Null
 $unixWork = '/' + ($work.Substring(0,1)) + ($work.Substring(2) -replace '\\','/')
 $env:HOME = "$unixWork/home"; $env:USER = $env:USERNAME
-$env:SHELL = '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-# -e passes on the environment: PowerShell needs SystemRoot.
-$d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -e -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
-Start-Sleep 5
-foreach ($c in 'echo remote', 'exit 7', '[Console]::Error.WriteLine(5)') {
-  "ssh: $c"
-  $r = Timed 40 'ssh.exe' "-p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 `"$c`""
-  $r; "status $script:status"
+function Ssh($command, $stdin) {
+  $line = "/c ssh.exe -p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 $command"
+  if ($stdin) { $line += " < `"$stdin`"" }
+  $r = (Timed 60 'cmd.exe' $line) -replace 'Warning: Permanently[^\n]*\n', ''
+  "  [$command] -> [$($r.Trim())] status $script:status"
 }
-"upload:"; (Get-FileHash "$Out\toybox.com").Hash
-$r = Timed 60 'cmd.exe' "/c ssh.exe -p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 $unixWork/toybox.exe sha256sum < `"$Out\toybox.com`""
-$r
-if (-not $d.HasExited) { $d.Kill() }
-"server log:"; Get-Content "$work\db.out", "$work\db.err" -ErrorAction SilentlyContinue
+function Direct($label, $line) {
+  $r = Timed 60 'cmd.exe' "/c $line"
+  "  [$label] -> [$($r.Trim())] status $script:status"
+}
+"expected: $((Get-FileHash "$Out\toybox.com").Hash.ToLower()) bytes $((Get-Item "$Out\toybox.com").Length)"
+Copy-Item "$Out\minishell.com" "$work\minishell.exe" -Force
+function Serve($shell, [scriptblock]$commands) {
+  $env:SHELL = $shell
+  "-- session shell: $shell"
+  # -e passes on the environment: PowerShell needs SystemRoot.
+  $d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -e -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
+  Start-Sleep 5
+  & $commands
+  if (-not $d.HasExited) { $d.Kill() }
+  Get-Content "$work\db.out", "$work\db.err" -ErrorAction SilentlyContinue | Select-String -NotMatch 'must be owned' | Select-Object -Last 4
+  Start-Sleep 1
+}
+$big = "$Out\toybox.com"
+"-- without SSH"
+Direct 'cosmo program' "toybox.exe sha256sum < `"$big`""
+Direct 'PowerShell running it' "powershell -c `"toybox.exe sha256sum`" < `"$big`""
+Direct 'minishell running it' "minishell.exe -c `"run toybox.exe sha256sum`" < `"$big`""
+Direct 'cosmo exit 7' 'minishell.exe -c "exit 7"'
+Direct 'native exit 7' 'exit 7'
+Serve "$unixWork/minishell.exe" {
+  Ssh 'exit 7'
+  Ssh 'count' $big
+  Ssh 'run toybox.exe sha256sum' $big
+  Ssh 'run cmd.exe /c exit 7'
+}
+Serve '/C/Program Files/Git/bin/bash.exe' {
+  Ssh 'exit 7'
+  Ssh 'sha256sum' $big
+  Ssh 'toybox.exe sha256sum' $big
+}
+Serve '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' {
+  Ssh 'exit 7'
+  Ssh 'toybox.exe wc -c' $big
+  Ssh 'toybox.exe sha256sum' $big
+}
 "$script:failures failed"
 exit [int]($script:failures -gt 0)

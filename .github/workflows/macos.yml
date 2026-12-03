@@ -1,4 +1,5 @@
-# Build the APE on Linux, then start it on Apple Silicon without a C compiler.
+# All macOS checks, batched into one job because runners are scarce: start the
+# APE on Apple Silicon without a C compiler, then probe what it can reach.
 name: macOS
 on: workflow_dispatch
 permissions:
@@ -11,7 +12,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - run: make portable
+      - run: make portable feasibility
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: portable
@@ -28,3 +29,6 @@ jobs:
           name: portable
           path: out
       - run: bash tests/macos.sh out
+      - name: Probe operating-system facilities
+        if: always()
+        run: chmod 755 out/* && out/ape-m1 out/probe.com
