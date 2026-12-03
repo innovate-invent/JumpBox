@@ -9,7 +9,10 @@ ZIG_TAR = zig-x86_64-linux-$(ZIG_VERSION).tar.xz
 ZIG_URL ?= https://ziglang.org/download/$(ZIG_VERSION)/$(ZIG_TAR)
 RUN = $(PODMAN) run --rm --network=none -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out
 
-.PHONY: all image test-image portable test suites test-aarch64
+DROPBEAR_TAR = dropbear-2026.94.tar.bz2
+DROPBEAR_URL ?= https://matt.ucc.asn.au/dropbear/releases/$(DROPBEAR_TAR)
+
+.PHONY: all image test-image portable test suites test-aarch64 feasibility
 all: portable
 
 downloads/$(COSMOCC_ZIP):
@@ -41,3 +44,13 @@ suites: test-image portable
 
 test-aarch64: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/aarch64.sh
+
+downloads/$(DROPBEAR_TAR):
+	mkdir -p downloads
+	curl -fL -o $@.part $(DROPBEAR_URL)
+	mv $@.part $@
+
+feasibility: image downloads/$(DROPBEAR_TAR)
+	cd downloads && sha256sum -c ../checksums/$(DROPBEAR_TAR).sha256
+	mkdir -p $(OUT)
+	$(RUN) -v $(CURDIR)/downloads:/downloads:ro localhost/jumpbox-build bash /src/tests/feasibility/build.sh

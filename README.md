@@ -35,12 +35,13 @@ The result is `build/out/toybox.com`.
 
 - `make test`: quick checks of the built commands.
 - `make suites`: toybox's own test suites for 17 commands.
+- `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands under qemu.
 
 ## Constraints
 
-- Only x86-64 and aarch64. Only Linux has been tested.
-- A first start on Linux needs a shell, `dd`, `gzip`, `mkdir`, `chmod` and `mv`. On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has not yet been proven on a Mac.
+- Only x86-64 and aarch64. Tested on Linux; a few commands on macOS 15 (Apple Silicon).
+- A first start on Linux needs a shell, `dd`, `gzip`, `mkdir`, `chmod` and `mv`. On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
 - Windows needs version 8 or later.
 
 ## Licence

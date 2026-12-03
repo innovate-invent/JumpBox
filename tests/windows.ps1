@@ -1,0 +1,72 @@
+# Runs on Windows: start the APE, run commands, and report what Dropbear and
+# the probe can do. Usage: windows.ps1 DIR, holding the built files.
+param([string]$Out)
+$Out = (Resolve-Path $Out).Path
+$work = Join-Path $env:RUNNER_TEMP 'jb'
+New-Item -ItemType Directory -Force $work | Out-Null
+Set-Location $work
+$script:failures = 0
+function Check($name, $got, $want) {
+  $got = "$got".Trim()
+  if ($got -eq $want) { "ok $name" } else { "FAIL ${name}: got [$got] want [$want]"; $script:failures++ }
+}
+function Timed($seconds, $file, $arguments) {
+  # Run with a limit, returning standard output and error.
+  $o = "$work\o.txt"; $e = "$work\e.txt"
+  $p = Start-Process $file -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+  if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); return "TIMED OUT $(Get-Content $o -Raw)$(Get-Content $e -Raw)" }
+  return "$(Get-Content $o -Raw)$(Get-Content $e -Raw)"
+}
+[System.Environment]::OSVersion.VersionString
+(Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusSignatureVersion | Out-String).Trim()
+foreach ($n in 'toybox', 'echo', 'ECHO') { Copy-Item "$Out\toybox.com" "$work\$n.exe" -Force }
+Copy-Item "$Out\toybox.com" "$work\toybox.com" -Force
+$T = "$work\toybox.exe"
+
+Check 'start-exe' (Timed 30 $T 'echo hi') 'hi'
+Check 'start-com' (Timed 30 "$work\toybox.com" 'echo hi') 'hi'
+New-Item -ItemType Directory -Force "$work\d" | Out-Null
+Copy-Item "$Out\toybox.com" "$work\d\ECHO.EXE" -Force
+Check 'dispatch-upper' (Timed 30 "$work\d\ECHO.EXE" 'hi') 'hi'
+[IO.File]::WriteAllText("$work\f", "b`na`nc`n")
+Check 'cat' ((Timed 30 $T 'cat f') -replace "\s+", ' ') 'b a c'
+Check 'sort' ((Timed 30 $T 'sort f') -replace "\s+", ' ') 'a b c'
+Check 'grep' (Timed 30 $T 'grep -c a f') '1'
+Check 'sed' (Timed 30 $T 'sed -n 1p f') 'b'
+Check 'find' (Timed 30 $T 'find . -name f') './f'
+Check 'stat' (Timed 30 $T 'stat -c %s f') '6'
+Check 'sha256' ((Timed 30 $T 'sha256sum f').Split(' ')[0]) ((Get-FileHash f).Hash.ToLower())
+Check 'cp' (Timed 30 $T 'cp f g') ''
+Check 'tar' (Timed 30 $T 'tar cf x.tar f g') ''
+Check 'tar-list' ((Timed 30 $T 'tar tf x.tar') -replace "\s+", ' ') 'f g'
+Check 'absolute-path' (Timed 30 $T "cat `"$($work -replace '\\','/')/f`"").Trim().Split("`n")[0] 'b'
+Check 'timezone' (Timed 30 $T 'date -u -d @0 +%Y') '1970'
+$env:TZ = 'Europe/Berlin'; Check 'zone-name' (Timed 30 $T 'date -d @0 +%Z') 'CET'; Remove-Item Env:TZ
+Check 'xargs' (Timed 30 $T 'xargs -a f -n1 echo' ) ''
+Check 'timeout' (Timed 30 $T 'timeout 1 sleep 5') ''
+Check 'uname' (Timed 30 $T 'uname -m') 'x86_64'
+"--- probe"
+Copy-Item "$Out\probe.com" "$work\probe.exe" -Force
+Timed 60 "$work\probe.exe" ''
+"--- Dropbear"
+Copy-Item "$Out\dropbear.com" "$work\dropbear.exe" -Force
+Copy-Item "$Out\dropbearkey.com" "$work\dropbearkey.exe" -Force
+Timed 60 "$work\dropbearkey.exe" '-t ed25519 -f hk'
+New-Item -ItemType Directory -Force "$work\home\.ssh" | Out-Null
+cmd /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$work\ck`""
+Copy-Item "$work\ck.pub" "$work\home\.ssh\authorized_keys" -Force
+icacls "$work\ck" /inheritance:r /grant "$($env:USERNAME):F" | Out-Null
+$unixWork = '/' + ($work.Substring(0,1)) + ($work.Substring(2) -replace '\\','/')
+$env:HOME = "$unixWork/home"; $env:USER = $env:USERNAME
+$env:SHELL = '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+$d = Start-Process "$work\dropbear.exe" -ArgumentList '-F -E -p 127.0.0.1:2222 -r hk' -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
+Start-Sleep 5
+foreach ($c in 'echo remote', 'exit 7') {
+  "ssh: $c"
+  $r = Timed 40 'ssh.exe' "-p 2222 -i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=kh $($env:USERNAME)@127.0.0.1 `"$c`""
+  $r
+}
+if (-not $d.HasExited) { $d.Kill() }
+"server log:"; Get-Content "$work\db.out", "$work\db.err" -ErrorAction SilentlyContinue
+"$script:failures failed"
+exit [int]($script:failures -gt 0)

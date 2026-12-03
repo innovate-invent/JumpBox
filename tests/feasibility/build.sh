@@ -1,0 +1,15 @@
+#!/bin/bash
+# Runs inside the build container: build the probe and Dropbear's server.
+# Expects the project at /src, downloads at /downloads and output at /out.
+set -e
+cosmocc -Os -mcosmo -w -o /out/probe.com /src/tests/feasibility/probe.c
+mkdir /tmp/dropbear
+tar -xjf /downloads/dropbear-2026.94.tar.bz2 -C /tmp/dropbear --strip-components=1
+cd /tmp/dropbear
+cp /src/tests/feasibility/localoptions.h .
+export CC=cosmocc AR=cosmoar RANLIB=true CFLAGS="-Os -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--gc-sections"
+./configure --host=x86_64-linux --disable-zlib --disable-wtmp --disable-lastlog --disable-utmp \
+  --disable-utmpx --disable-wtmpx --disable-harden --enable-bundled-libtom --disable-pam --disable-shadow > /tmp/configure.log 2>&1
+make -j$(($(nproc) - 1)) PROGRAMS="dropbear dropbearkey" > /tmp/make.log 2>&1 || { tail -30 /tmp/make.log; exit 1; }
+cp dropbear /out/dropbear.com
+cp dropbearkey /out/dropbearkey.com
