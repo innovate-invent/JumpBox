@@ -13,6 +13,10 @@ grep -q 'setusershell();' src/svr-auth.c
 sed -i 's/^\tsetusershell();/\tgoto goodshell;/' src/svr-auth.c
 grep -q 'failure perms/owner' src/svr-authpubkey.c
 sed -i '/failure perms\/owner/{n;s/return DROPBEAR_FAILURE;/return DROPBEAR_SUCCESS;/}' src/svr-authpubkey.c
+# Single-user mode keeps every session as the user who started the server.
+# Dropbear normally allows it only on kernels without multiple users.
+grep -q 'ret == -1 && errno == ENOSYS' src/common-session.c
+sed -i 's/if (!(ret == -1 \&\& errno == ENOSYS))/if (0)/' src/common-session.c
 export CC=cosmocc AR=cosmoar RANLIB=true CFLAGS="-Os -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--gc-sections"
 ./configure --host=x86_64-linux --disable-zlib --disable-wtmp --disable-lastlog --disable-utmp \
   --disable-utmpx --disable-wtmpx --disable-harden --enable-bundled-libtom --disable-pam --disable-shadow > /tmp/configure.log 2>&1
