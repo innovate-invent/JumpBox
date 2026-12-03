@@ -17,12 +17,7 @@
 #include "libc/dlopen/dlfcn.h"
 #include "libc/nt/console.h"
 #include "libc/nt/dll.h"
-#include "libc/nt/createfile.h"
-#include "libc/nt/enum/creationdisposition.h"
-#include "libc/nt/enum/fileflagandattributes.h"
 #include "libc/nt/enum/startf.h"
-#include "libc/nt/events.h"
-#include "libc/nt/struct/overlapped.h"
 #include "libc/nt/ipc.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/struct/coord.h"
@@ -121,56 +116,6 @@ static void probe_pty(void) {
   report("openpty", !openpty(&m, &s, 0, 0, 0), strerror(errno));
 }
 
-// What a pipe that can only be written does when asked not to wait.
-// declared here because files.h does not compile at adc7a323
-bool32 WriteFile(int64_t, const void *, uint32_t, uint32_t *, struct NtOverlapped *);
-bool32 ReadFile(int64_t, void *, uint32_t, uint32_t *, struct NtOverlapped *);
-bool32 GetOverlappedResult(int64_t, struct NtOverlapped *, uint32_t *, bool32);
-int64_t CreateFile(const char16_t *, uint32_t, uint32_t, const struct NtSecurityAttributes *, int, uint32_t, int64_t);
-#define kNtGenericWrite 0x40000000u
-#define kNtFileReadAttributes 0x0080u
-
-static void probe_nowait(uint32_t access, const char *label) {
-  static char buf[65536];
-  static int serial;
-  char16_t name[64];
-  char ascii[64];
-  uint32_t mode = kNtPipeNowait, wait = 0, wrote, total = 0, got, type = 0;
-  int64_t r, w;
-  int i, n, set[4], info;
-
-  n = snprintf(ascii, sizeof(ascii), "\\\\.\\pipe\\jbprobe-%d-%d", getpid(), serial++);
-  for (i = 0; i <= n; i++) name[i] = ascii[i];
-  r = CreateNamedPipe(name, kNtPipeAccessInbound | kNtFileFlagOverlapped, 0, 1, 65536, 65536, 0, 0);
-  w = CreateFile(name, access, 0, 0, kNtOpenExisting, kNtFileFlagOverlapped, 0);
-  if (r == -1 || w == -1) { printf("  %s: open failed %d\n", label, GetLastError()); return; }
-  info = GetNamedPipeInfo(w, &type, 0, 0, 0) ? 0 : GetLastError();
-  set[0] = SetNamedPipeHandleState(w, &mode, 0, 0) ? 0 : GetLastError();
-  printf("  %s: info error %d, set on an empty pipe: error %d\n", label, info, set[0]);
-  // chunks of 16384 into 65536 bytes of buffer
-  for (i = 0; i < 6; i++) {
-    struct NtOverlapped o = {.hEvent = CreateEvent(0, 1, 0, 0)};
-    wrote = 0;
-    int ok = WriteFile(w, buf, 16384, 0, &o), e = ok ? 0 : GetLastError();
-    int ok2 = GetOverlappedResult(w, &o, &wrote, 1), e2 = ok2 ? 0 : GetLastError();
-    total += wrote;
-    set[1] = SetNamedPipeHandleState(w, &wait, 0, 0) ? 0 : GetLastError();
-    set[2] = SetNamedPipeHandleState(w, &mode, 0, 0) ? 0 : GetLastError();
-    printf("    write %d: error %d result error %d wrote %u; set wait error %d nowait error %d\n", i, e, e2, wrote, set[1], set[2]);
-  }
-  CloseHandle(w);
-  for (got = 0;;) {
-    struct NtOverlapped o = {.hEvent = CreateEvent(0, 1, 0, 0)};
-    uint32_t k = 0;
-    ReadFile(r, buf, sizeof(buf), 0, &o);
-    if (!GetOverlappedResult(r, &o, &k, 1) || !k) break;
-    got += k;
-  }
-  printf("    reported written %u, read %u\n", total, got);
-  CloseHandle(r);
-  fflush(stdout);
-}
-
 static void probe_windows(void) {
   int64_t in_r, in_w, out_r, out_w, pc = 0, dll;
   struct NtCoord size = {80, 25}; // columns, rows
@@ -184,8 +129,6 @@ static void probe_windows(void) {
   hr = CreatePseudoConsole(size, in_r, out_w, 0, &pc);
   snprintf(why, sizeof(why), "HRESULT %#lx", hr);
   report("conpty-create", !hr && pc, why);
-  probe_nowait(kNtGenericWrite, "write access");
-  probe_nowait(kNtGenericWrite | kNtFileReadAttributes, "write access and attributes");
 }
 
 static void probe_macos(void) {
