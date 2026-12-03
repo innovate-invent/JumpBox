@@ -105,8 +105,11 @@ foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock')
   Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$cat`""
   Compare-Bytes "$kind $mode" "$work\got.bin"
 } }
-Timed 60 "$work\pipeprobe.exe" "pipe block `"$big`" got.bin `"$work\toybox.exe`" cat"
-Compare-Bytes 'pipe block, cosmo child' "$work\got.bin"
+"-- pipe to a Cosmopolitan program, without SSH"
+foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
+  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$work\toybox.exe`" cat"
+  Compare-Bytes "cosmo child, $kind $mode" "$work\got.bin"
+} }
 Serve "$unixWork/minishell.exe" {
   Ssh 'exit 7'
   Ssh 'count' $big
