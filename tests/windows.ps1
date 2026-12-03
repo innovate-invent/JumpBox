@@ -101,7 +101,8 @@ function Compare-Bytes($label, $file) {
 "-- pipe to a native program, without SSH"
 Copy-Item "$Out\pipeprobe.com" "$work\pipeprobe.exe" -Force
 $cat = '/C/Program Files/Git/usr/bin/cat.exe'
-foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
+# Repeated, because the faults are races.
+foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock', 'nonblock', 'nonblock', 'nonblock', 'nonblock') {
   Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$cat`""
   Compare-Bytes "$kind $mode" "$work\got.bin"
 } }
