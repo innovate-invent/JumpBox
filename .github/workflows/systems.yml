@@ -81,7 +81,8 @@ jobs:
           for d in out/portable-*; do
             echo "=== $d"
             chmod 755 "$d"/*
-            bash tests/macos.sh "$d" || rc=1
+            # The unmodified branch is a baseline: it refuses some file names.
+            bash tests/macos.sh "$d" || [ "$d" = out/portable-dev-unmodified ] || rc=1
             "$d/ape-m1" "$d/probe.com" || rc=1
           done
           exit $rc

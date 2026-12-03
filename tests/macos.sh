@@ -37,5 +37,9 @@ cd "$work"; check mkfifo "$($T mkfifo pp 2>&1; [ -p pp ] && echo fifo)" fifo
 echo a > tf; ($T tail -f tf > tail.out 2>&1 & p=$!; sleep 1; echo b >> tf; sleep 1; kill $p)
 check tail-f "$(tr '\n' ' ' < tail.out)" "a b "
 check tar "$($T tar cf x.tar tf 2>&1 && $T tar tf x.tar 2>&1)" tf
+# Names macOS allows, then malformed UTF-8, which it doesn't.
+mkdir odd; for n in $'a\nb' $'a\001b' a. 'a '; do $T touch "odd/$n" 2>&1; $T mkdir "odd/d$n" 2>&1; done
+check odd-names "$(ls odd | od -c | md5)" "$(mkdir odd2; for n in $'a\nb' $'a\001b' a. 'a '; do touch "odd2/$n"; mkdir "odd2/d$n"; done; ls odd2 | od -c | md5)"
+check bad-utf8 "$($T touch $'odd/a\377' 2>/dev/null; echo $?)" 1
 echo "$failures failed"
 [ "$failures" = 0 ]

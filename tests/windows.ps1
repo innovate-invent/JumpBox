@@ -48,6 +48,10 @@ $env:PATH = "$work;$env:PATH"
 Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'
 Check 'timeout' (Timed 30 $T 'timeout 1 sleep 5') ''
 Check 'uname' (Timed 30 $T 'uname -m') 'x86_64'
+# Windows would drop the dot and space, so these must not be created.
+New-Item -ItemType Directory -Force "$work\odd" | Out-Null
+foreach ($n in 'a.', 'a ') { $null = Timed 30 $T "touch `"odd/$n`""; Check "refuse-[$n]" $script:status 1 }
+Check 'refuse-left-nothing' (Get-ChildItem "$work\odd").Count 0
 "--- probe"
 Copy-Item "$Out\probe.com" "$work\probe.exe" -Force
 Timed 60 "$work\probe.exe" ''
