@@ -1,4 +1,4 @@
-# Repeat a transfer that hung once, on the binaries of the run it hung in.
+# Repeat a transfer that hung, on the binaries of a given run.
 name: Windows hang
 on:
   push:
@@ -13,8 +13,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [release, dev-unmodified, dev-fixed]
-        copy: [1, 2]
+        name: [dev-fixed]
+        copy: [1, 2, 3]
+        include:
+          # the same test without the fix, on the same day's runners
+          - name: dev-unmodified
+            copy: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
         with:
           name: portable-${{ matrix.name }}
           path: out
-          run-id: 47172037034
+          run-id: 47293478926
           github-token: ${{ github.token }}
       - shell: pwsh
         run: ./tests/windows-hang.ps1 out dumps 1200
