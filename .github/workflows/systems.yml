@@ -100,7 +100,10 @@ jobs:
           path: out
       - run: |
           rc=0
-          for d in out/portable-*; do
+          # download-artifact puts a lone matching artifact straight into out/
+          # (seen in run 48266703256), and several into out/<name>/.
+          dirs=$(ls -d out/portable-* 2>/dev/null) || dirs=out
+          for d in $dirs; do
             echo "=== $d"
             chmod 755 "$d"/*
             # The unmodified branch is a baseline: it refuses some file names.
