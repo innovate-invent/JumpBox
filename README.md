@@ -13,7 +13,7 @@ git submodule update --init --depth 1
 make
 ```
 
-The result is `build/out/toybox.com`.
+The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from the `cosmopolitan/` submodule, which takes several minutes; later builds recompile only what changed in it. A file deleted from the submodule stays in `COSMO_WORK` until that directory is removed.
 
 ### Build Parameters
 
@@ -21,18 +21,20 @@ The result is `build/out/toybox.com`.
 |---|---|---|
 | `OUT` | `build/out` | Output directory |
 | `PODMAN` | `podman` | Container command |
-| `COSMOCC_URL` | the GitHub release | Where to fetch cosmocc; the checksum in `checksums/` must match |
+| `COSMOCC_SOURCE` | `submodule` | `submodule` builds Cosmopolitan from `cosmopolitan/` with the compilers of the released cosmocc; `release` builds with the released cosmocc 4.0.2 as it is |
+| `COSMOCC_URL` | the GitHub release | Where to fetch cosmocc 4.0.2; the checksum in `checksums/` must match |
+| `BOOT_URL` | the GitHub release | Where to fetch cosmocc 3.9.2, which Cosmopolitan's own build uses as its bootstrap; the checksum must match |
 | `ZIG_URL` | ziglang.org | Where to fetch Zig, which compiles the Apple Silicon loader; the checksum must match |
 | `XNOTIFY_POLL_MS` | `100` ms | Compile-time interval of `tail -f` polling, set in `CFLAGS` by `scripts/cosmo-flags.sh` |
-| `COSMOCC_DIR` | none | Another cosmocc to build with, such as `build/cosmo/work/cosmocc` from `make cosmocc` |
-| `COSMO_WORK` | `build/cosmo/work` | Where `make cosmocc` builds the `cosmopolitan/` submodule |
+| `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
+| `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
 
 ### Build Inputs
 
 - `toybox/`: submodule, pinned. `patches/toybox/` is applied in order to a copy.
-- `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows; used only through `COSMOCC_DIR`.
+- `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows, built by `make cosmocc`.
 - `config/portable.config`: the toybox configuration.
-- `checksums/`: the checksums of cosmocc (recorded by this project; no published value was found) and Zig (from ziglang.org).
+- `checksums/`: the checksums of cosmocc 4.0.2 (recorded by this project; no published value was found), cosmocc 3.9.2 (from Cosmopolitan's Makefile) and Zig (from ziglang.org).
 
 ## Testing
 
@@ -40,6 +42,7 @@ The result is `build/out/toybox.com`.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands under qemu.
+- The Systems workflow runs the Windows and macOS checks on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints
 

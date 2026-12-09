@@ -7,9 +7,22 @@ COSMOCC_URL ?= https://github.com/jart/cosmopolitan/releases/download/$(COSMOCC_
 ZIG_VERSION = 0.17.1
 ZIG_TAR = zig-x86_64-linux-$(ZIG_VERSION).tar.xz
 ZIG_URL ?= https://ziglang.org/download/$(ZIG_VERSION)/$(ZIG_TAR)
-# Another cosmocc to use in place of the pinned one, such as one built by
-# scripts/build-cosmocc.sh.
+# Which Cosmopolitan to build with: submodule (the cosmopolitan/ submodule,
+# built by `make cosmocc` over the released compilers) or release (the
+# released cosmocc as it is).
+COSMOCC_SOURCE ?= submodule
+# Where `make cosmocc` copies and builds the submodule.
+COSMO_WORK ?= build/cosmo/work
+# Another cosmocc to use in place of either.
 COSMOCC_DIR ?=
+ifeq ($(COSMOCC_DIR),)
+ifeq ($(COSMOCC_SOURCE),submodule)
+COSMOCC_DIR = $(COSMO_WORK)/cosmocc
+COSMOCC_BUILD = cosmocc
+else ifneq ($(COSMOCC_SOURCE),release)
+$(error COSMOCC_SOURCE must be submodule or release)
+endif
+endif
 RUN = $(PODMAN) run --rm --network=none -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro)
 
 DROPBEAR_TAR = dropbear-2026.94.tar.bz2
@@ -35,7 +48,7 @@ image: downloads/$(COSMOCC_ZIP) downloads/$(ZIG_TAR)
 test-image: image
 	$(PODMAN) build -t localhost/jumpbox-test -f container/Containerfile.test container
 
-portable: image
+portable: image $(COSMOCC_BUILD)
 	mkdir -p $(OUT)
 	$(RUN) localhost/jumpbox-build /src/scripts/build-portable.sh
 
@@ -53,14 +66,14 @@ downloads/$(DROPBEAR_TAR):
 	curl -fL -o $@.part $(DROPBEAR_URL)
 	mv $@.part $@
 
-feasibility: image downloads/$(DROPBEAR_TAR)
+feasibility: image $(COSMOCC_BUILD) downloads/$(DROPBEAR_TAR)
 	cd downloads && sha256sum -c ../checksums/$(DROPBEAR_TAR).sha256
 	mkdir -p $(OUT)
 	$(RUN) -v $(CURDIR)/downloads:/downloads:ro localhost/jumpbox-build bash /src/tests/feasibility/build.sh
 
-# Build Cosmopolitan from the submodule, for use as COSMOCC_DIR. The result
-# stays in COSMO_WORK until the directory is replaced.
-COSMO_WORK ?= build/cosmo/work
+# Build Cosmopolitan from the submodule into COSMO_WORK/cosmocc. Each run copies
+# the files that changed and rebuilds only what depends on them; a file deleted
+# from the submodule stays in COSMO_WORK until that directory is removed.
 BOOT_ZIP = cosmocc-3.9.2.zip
 BOOT_URL ?= https://github.com/jart/cosmopolitan/releases/download/3.9.2/$(BOOT_ZIP)
 

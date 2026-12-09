@@ -1,28 +1,50 @@
-# Build with the released cosmocc and with Cosmopolitan's development branch,
-# without and with our fixes, then run every Windows and macOS check on each.
-# macOS runners are scarce, so all macOS checks share one job.
+# Build with the cosmopolitan/ submodule and run every Windows and macOS check.
+# Run by hand with compare, it also builds with the released cosmocc and with
+# the unmodified commit the submodule's fixes are based on, to tell which
+# failures the fixes cause or cure. macOS runners are scarce, so all macOS
+# checks share one job.
 name: Systems
 # A workflow can be run by hand only once it is on the default branch.
 on:
-  workflow_dispatch:
   push:
-    branches: [cosmopolitan-dev]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      compare:
+        description: Also build with the release and the unmodified base commit
+        type: boolean
+        default: false
+      base_commit:
+        description: Unmodified Cosmopolitan commit to compare with
+        type: string
+        default: adc7a323a365228068cafcd7260189de232cd2c0
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.builds.outputs.builds }}
+    steps:
+      - id: builds
+        env:
+          COMPARE: ${{ inputs.compare }}
+          BASE: ${{ inputs.base_commit }}
+        run: |
+          b='{"name":"dev-fixed","commit":"submodule"}'
+          if [ "$COMPARE" = true ]; then
+            [[ $BASE =~ ^[0-9a-f]{40}$ ]] || { echo "base_commit must be a full 40-character commit hash"; exit 1; }
+            b="$b,{\"name\":\"release\",\"commit\":\"\"},{\"name\":\"dev-unmodified\",\"commit\":\"$BASE\"}"
+          fi
+          echo "builds=[$b]" >> "$GITHUB_OUTPUT"
   build:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: release
-            commit: ''
-          - name: dev-unmodified
-            commit: adc7a323a365228068cafcd7260189de232cd2c0
-          - name: dev-fixed
-            commit: submodule
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,20 +61,20 @@ jobs:
           fi
           git -C cosmopolitan log -1 --format='%H %s'
           make cosmocc > cosmocc.log 2>&1 || { tail -30 cosmocc.log | cut -c1-300; exit 1; }
-      - run: make portable feasibility ${{ matrix.commit != '' && 'COSMOCC_DIR=build/cosmo/work/cosmocc' || '' }}
+      - run: make portable feasibility COSMOCC_SOURCE=${{ matrix.commit != '' && 'submodule' || 'release' }} > build.log 2>&1 || { tail -30 build.log | cut -c1-300; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: portable-${{ matrix.name }}
           path: build/out/
   windows:
-    needs: build
+    needs: [plan, build]
     if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        name: [release, dev-unmodified, dev-fixed]
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

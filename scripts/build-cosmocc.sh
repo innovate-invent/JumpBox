@@ -6,10 +6,14 @@
 # the result in /work/cosmocc.
 set -e
 BOOT=3.9.2 # bootstrap version named in Cosmopolitan's Makefile
-if [ ! -d /work/src ]; then
-  cp -r /src/cosmopolitan /work/src
+# Copy only files newer than the copy, keeping their times, so that make
+# rebuilds what changed. git gives every file it rewrites the current time,
+# including when the submodule moves to an older commit.
+mkdir -p /work/src
+cp -a -u /src/cosmopolitan/. /work/src/
+if [ ! -d /work/src/.cosmocc/$BOOT ]; then
   mkdir -p /work/src/.cosmocc/$BOOT
-  (cd /work/src/.cosmocc/$BOOT && unzip -q /downloads/cosmocc-$BOOT.zip && cd .. && ln -s $BOOT current)
+  (cd /work/src/.cosmocc/$BOOT && unzip -q /downloads/cosmocc-$BOOT.zip && cd .. && ln -sfn $BOOT current)
 fi
 cd /work/src
 MAKE=.cosmocc/current/bin/make
