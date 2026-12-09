@@ -29,6 +29,8 @@ Check 'start-com' (Timed 30 "$work\toybox.com" 'echo hi') 'hi'
 New-Item -ItemType Directory -Force "$work\d" | Out-Null
 Copy-Item "$Out\toybox.com" "$work\d\ECHO.EXE" -Force
 Check 'dispatch-upper' (Timed 30 "$work\d\ECHO.EXE" 'hi') 'hi'
+# cmd passes the name as typed, so argv[0] is the relative d\ECHO.
+Check 'dispatch-backslash' (Timed 30 'cmd.exe' '/c d\ECHO hi') 'hi'
 [IO.File]::WriteAllText("$work\f", "b`na`nc`n")
 Check 'cat' ((Timed 30 $T 'cat f') -replace "\s+", ' ') 'b a c'
 Check 'sort' ((Timed 30 $T 'sort f') -replace "\s+", ' ') 'a b c'

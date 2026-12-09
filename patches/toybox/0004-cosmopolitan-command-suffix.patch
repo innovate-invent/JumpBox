@@ -1,27 +1,35 @@
-Run the command named by the file when it ends in .com or .exe.
+Run the command named by the file when it ends in .com or .exe; on Windows,
+also end the name at a backslash and ignore its case.
 
 --- a/lib/portability.c
 +++ b/lib/portability.c
-@@ -525,6 +525,19 @@
-   errno = err;
+@@ -526,6 +526,26 @@
  
    return result;
-+}
+ }
 +
 +// Basename of a command path without any executable suffix, which Windows
-+// needs in order to run the file. Result is malloced.
++// needs in order to run the file. On Windows the name also ends at a
++// backslash, which Cosmopolitan leaves in a relative argv[0] such as d\ECHO,
++// and is lower-cased because Windows file names ignore case: ECHO.EXE runs
++// echo. Result is malloced.
 +char *command_basename(char *path)
 +{
-+  char *name = xstrdup(getbasename(path));
-+  int len = strlen(name);
++  char *name = getbasename(path), *s;
++  int len;
 +
++  if (IsWindows() && (s = strrchr(name, '\\'))) name = s+1;
++  name = xstrdup(name);
++  len = strlen(name);
 +  if (len>4 && (!strcasecmp(name+len-4, ".com")
 +    || !strcasecmp(name+len-4, ".exe"))) name[len-4] = 0;
++  if (IsWindows()) for (s = name; *s; s++) *s = tolower(*s);
 +
 +  return name;
- }
++}
  #endif
  
+ // Signals required by POSIX 2008:
 --- a/lib/portability.h
 +++ b/lib/portability.h
 @@ -66,6 +66,7 @@
