@@ -10,13 +10,40 @@ function Check($name, $got, $want) {
   $got = "$got".Trim()
   if ($got -eq $want) { "ok $name" } else { "FAIL ${name}: got [$got] want [$want]"; $script:failures++ }
 }
+# A program left running after a timeout can keep its files open, so every
+# run writes to files of its own, and files are read without denying writers.
+$script:files = 0
+function Fresh($name) { $script:files++; "$work\$script:files-$name" }
+function Read-Bytes($file) {
+  try {
+    $s = [IO.FileStream]::new($file, 'Open', 'Read', 'ReadWrite, Delete')
+    try { $m = [IO.MemoryStream]::new(); $s.CopyTo($m); , $m.ToArray() } finally { $s.Dispose() }
+  } catch { $null }
+}
+function Read-Text($file) {
+  $b = Read-Bytes $file
+  if ($null -eq $b) { "[unreadable $file]" } else { [Text.Encoding]::UTF8.GetString($b) }
+}
+function Stop-Tree($p) {
+  # Kill the programs it started too; they would otherwise hold its files.
+  taskkill /T /F /PID $p.Id 2>&1 | Out-Null
+  $null = $p.WaitForExit(5000)
+}
 function Timed($seconds, $file, $arguments) {
   # Run with a limit, returning standard output and error.
-  $o = "$work\o.txt"; $e = "$work\e.txt"
-  $null = $p = Start-Process $file -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
-  if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); return "TIMED OUT $(Get-Content $o -Raw)$(Get-Content $e -Raw)" }
+  $o = Fresh 'out.txt'; $e = Fresh 'err.txt'
+  # Windows PowerShell refuses an empty argument list.
+  $a = @{}; if ($arguments) { $a.ArgumentList = $arguments }
+  $p = Start-Process $file @a -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+  # Windows PowerShell loses the exit code unless the handle is taken first.
+  $null = $p.Handle
+  if (-not $p.WaitForExit($seconds * 1000)) {
+    Stop-Tree $p
+    $script:status = 'timed out'
+    return "TIMED OUT $(Read-Text $o)$(Read-Text $e)"
+  }
   $script:status = $p.ExitCode
-  return "$(Get-Content $o -Raw)$(Get-Content $e -Raw)"
+  return "$(Read-Text $o)$(Read-Text $e)"
 }
 [System.Environment]::OSVersion.VersionString
 (Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusSignatureVersion | Out-String).Trim()
@@ -83,11 +110,12 @@ function Serve($shell, [scriptblock]$commands) {
   $env:SHELL = $shell
   "-- session shell: $shell"
   # -e passes on the environment: PowerShell needs SystemRoot.
-  $d = Start-Process "$work\dropbear.exe" -ArgumentList "-F -E -e -p 127.0.0.1:2222 -r hk -D $unixWork/home/.ssh" -NoNewWindow -PassThru -RedirectStandardOutput "$work\db.out" -RedirectStandardError "$work\db.err"
+  $o = Fresh 'db.out'; $e = Fresh 'db.err'
+  $d = Start-Process "$work\dropbear.exe" -ArgumentList "-F -E -e -p 127.0.0.1:2222 -r hk -D $unixWork/home/.ssh" -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
   Start-Sleep 5
   & $commands
-  if (-not $d.HasExited) { $d.Kill() }
-  Get-Content "$work\db.out", "$work\db.err" -ErrorAction SilentlyContinue | Select-String -NotMatch 'must be owned' | Select-Object -Last 4
+  Stop-Tree $d
+  "$(Read-Text $o)$(Read-Text $e)" -split "`r?`n" | Select-String -NotMatch 'must be owned' | Select-Object -Last 4
   Start-Sleep 1
 }
 $big = "$Out\toybox.com"
@@ -98,7 +126,8 @@ Direct 'minishell running it' "minishell.exe -c `"run toybox.exe sha256sum`" < `
 Direct 'cosmo exit 7' 'minishell.exe -c "exit 7"'
 Direct 'native exit 7' 'exit 7'
 function Compare-Bytes($label, $file) {
-  $a = [IO.File]::ReadAllBytes($big); $b = [IO.File]::ReadAllBytes($file)
+  $a = [IO.File]::ReadAllBytes($big); $b = Read-Bytes $file
+  if ($null -eq $b) { "  [$label] output missing or unreadable"; return }
   $n = [Math]::Min($a.Length, $b.Length); $k = 0
   while ($k -lt $n -and $a[$k] -eq $b[$k]) { $k++ }
   $same = ($k -eq $a.Length -and $a.Length -eq $b.Length)
@@ -109,15 +138,18 @@ Copy-Item "$Out\pipeprobe.com" "$work\pipeprobe.exe" -Force
 $cat = '/C/Program Files/Git/usr/bin/cat.exe'
 # Repeated, because the faults are races.
 foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock', 'nonblock', 'nonblock', 'nonblock', 'nonblock') {
-  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$cat`""
-  Compare-Bytes "$kind $mode" "$work\got.bin"
+  $g = Fresh 'got.bin'
+  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$cat`""
+  Compare-Bytes "$kind $mode" $g
 } }
 "-- pipe to a Cosmopolitan program, without SSH"
 foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
-  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$work\toybox.exe`" cat"
-  Compare-Bytes "cosmo child, $kind $mode" "$work\got.bin"
-  Timed 120 "$work\pipeprobe.exe" "$kind $mode `"$big`" got.bin `"$work\minishell.exe`" -c slowcopy"
-  Compare-Bytes "slow cosmo child, $kind $mode" "$work\got.bin"
+  $g = Fresh 'got.bin'
+  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$work\toybox.exe`" cat"
+  Compare-Bytes "cosmo child, $kind $mode" $g
+  $g = Fresh 'got.bin'
+  Timed 120 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$work\minishell.exe`" -c slowcopy"
+  Compare-Bytes "slow cosmo child, $kind $mode" $g
 } }
 Serve "$unixWork/minishell.exe" {
   Ssh 'exit 7'
@@ -127,8 +159,9 @@ Serve "$unixWork/minishell.exe" {
 }
 Serve '/C/Program Files/Git/bin/bash.exe' {
   Ssh 'exit 7'
-  Ssh "`"cat > $($work -replace '\\','/')/ssh.bin`"" $big
-  Compare-Bytes 'bash cat over SSH' "$work\ssh.bin"
+  $g = Fresh 'ssh.bin'
+  Ssh "`"cat > $($g -replace '\\','/')`"" $big
+  Compare-Bytes 'bash cat over SSH' $g
   Ssh "`"$($work -replace '\\','/')/toybox.exe sha256sum`"" $big
 }
 Serve '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' {
