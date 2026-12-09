@@ -23,7 +23,13 @@ else ifneq ($(COSMOCC_SOURCE),release)
 $(error COSMOCC_SOURCE must be submodule or release)
 endif
 endif
-RUN = $(PODMAN) run --rm --network=none -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro)
+# 1 links Dropbear into the build for the agent and scp commands; 0 leaves it
+# out, and those commands refuse to run.
+DROPBEAR ?= 1
+ifeq ($(filter 0 1,$(DROPBEAR)),)
+$(error DROPBEAR must be 0 or 1)
+endif
+RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro)
 
 DROPBEAR_TAR = dropbear-2026.94.tar.bz2
 DROPBEAR_URL ?= https://matt.ucc.asn.au/dropbear/releases/$(DROPBEAR_TAR)
@@ -54,6 +60,7 @@ portable: image $(COSMOCC_BUILD)
 
 test: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/smoke.sh
+	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh)
 
 suites: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/suite.sh

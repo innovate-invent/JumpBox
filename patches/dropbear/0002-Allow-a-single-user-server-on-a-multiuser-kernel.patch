@@ -1,0 +1,33 @@
+Allow a single-user server on a multiuser kernel
+
+With DROPBEAR_SVR_SINGLEUSER_ANY_KERNEL, a build without
+DROPBEAR_SVR_MULTIUSER skips the check that the kernel has no users, so an
+unprivileged user can serve sessions as themselves on any system.
+
+diff --git a/src/common-session.c b/src/common-session.c
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -68,7 +68,7 @@ void common_session_init(int sock_in, int sock_out) {
+ 	/* Sets it to lowdelay */
+ 	update_channel_prio();
+ 
+-#if !DROPBEAR_SVR_MULTIUSER
++#if !DROPBEAR_SVR_MULTIUSER && !DROPBEAR_SVR_SINGLEUSER_ANY_KERNEL
+ 	/* A sanity check to prevent an accidental configuration option
+ 	   leaving multiuser systems exposed */
+ 	{
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -46,6 +46,11 @@ IMPORTANT: Some options will require "make clean" after changes */
+    The resulting binary will not run on a normal system. */
+ #define DROPBEAR_SVR_MULTIUSER 1
+ 
++/* Set this to 1 to allow a non-multiuser build to run on a kernel that has
++   multiple users. Every session then runs as the user who started the server,
++   who needs no privileges. */
++#define DROPBEAR_SVR_SINGLEUSER_ANY_KERNEL 0
++
+ /* Change server process to user privileges after authentication.
+  * This should always be used where possible, it requires setresgid() */
+ #ifndef DROPBEAR_SVR_DROP_PRIVS

@@ -1,0 +1,71 @@
+Let inetd mode run on a stream without an IP address
+
+With DROPBEAR_INETD_ANY_STREAM, a descriptor that is not a socket, or a
+socket that is not IP, is named "stream" instead of ending the session
+with "Failed socket address" or "Failed lookup".
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -267,6 +267,11 @@ group1 in Dropbear server too */
+  * You can't enable both PASSWORD and PAM. */
+ #define DROPBEAR_SVR_PAM_AUTH 0
+ 
++/* Set this to 1 to let inetd mode run on a stream that has no IP address,
++   such as a pipe or a Unix socket pair. Its address is then given as
++   "stream". */
++#define DROPBEAR_INETD_ANY_STREAM 0
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/netio.c b/src/netio.c
+--- a/src/netio.c
++++ b/src/netio.c
+@@ -694,14 +694,22 @@ void get_socket_address(int fd, char **local_host, char **local_port,
+ 	if (local_host || local_port) {
+ 		addrlen = sizeof(addr);
+ 		if (getsockname(fd, (struct sockaddr*)&addr, &addrlen) < 0) {
+-			dropbear_exit("Failed socket address: %s", strerror(errno));
++			if (!DROPBEAR_INETD_ANY_STREAM) {
++				dropbear_exit("Failed socket address: %s", strerror(errno));
++			}
++			/* not a socket: getaddrstring() names it */
++			addr.ss_family = AF_UNSPEC;
+ 		}
+ 		getaddrstring(&addr, local_host, local_port, host_lookup);		
+ 	}
+ 	if (remote_host || remote_port) {
+ 		addrlen = sizeof(addr);
+ 		if (getpeername(fd, (struct sockaddr*)&addr, &addrlen) < 0) {
+-			dropbear_exit("Failed socket address: %s", strerror(errno));
++			if (!DROPBEAR_INETD_ANY_STREAM) {
++				dropbear_exit("Failed socket address: %s", strerror(errno));
++			}
++			/* not a socket: getaddrstring() names it */
++			addr.ss_family = AF_UNSPEC;
+ 		}
+ 		getaddrstring(&addr, remote_host, remote_port, host_lookup);		
+ 	}
+@@ -727,6 +735,21 @@ void getaddrstring(struct sockaddr_storage* addr,
+ 		flags = NI_NUMERICSERV;
+ 	}
+ 
++	if (DROPBEAR_INETD_ANY_STREAM && addr->ss_family != AF_INET
++#ifdef AF_INET6
++			&& addr->ss_family != AF_INET6
++#endif
++			) {
++		/* A pipe or Unix socket has no address to show */
++		if (ret_host) {
++			*ret_host = m_strdup("stream");
++		}
++		if (ret_port) {
++			*ret_port = m_strdup("0");
++		}
++		return;
++	}
++
+ 	len = sizeof(struct sockaddr_storage);
+ 	/* Some platforms such as Solaris 8 require that len is the length
+ 	 * of the specific structure. Some older linux systems (glibc 2.1.3

@@ -1,0 +1,32 @@
+Make the authorized_keys permission checks optional
+
+DROPBEAR_SVR_PUBKEY_CHECK_PERMS set to 0 skips the ownership and mode
+checks, for systems without Unix permissions or keys the server supplies.
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -277,6 +277,11 @@ group1 in Dropbear server too */
+    "stream". */
+ #define DROPBEAR_INETD_ANY_STREAM 0
+ 
++/* Set this to 0 to skip the ownership and mode checks on the authorized_keys
++   file and its directories, for systems that have no such permissions, or
++   where the file comes from somewhere the server trusts. */
++#define DROPBEAR_SVR_PUBKEY_CHECK_PERMS 1
++
+ /* Set this to 0 to accept a login shell that isn't listed in /etc/shells,
+    for systems that have no such file. */
+ #define DROPBEAR_SVR_CHECK_SHELLS 1
+diff --git a/src/svr-authpubkey.c b/src/svr-authpubkey.c
+--- a/src/svr-authpubkey.c
++++ b/src/svr-authpubkey.c
+@@ -465,7 +465,7 @@ static int checkpubkey(const char* keyalgo, unsigned int keyalgolen,
+ 	}
+ #endif
+ 	/* check file permissions, also whether file exists */
+-	if (checkpubkeyperms() == DROPBEAR_FAILURE) {
++	if (DROPBEAR_SVR_PUBKEY_CHECK_PERMS && checkpubkeyperms() == DROPBEAR_FAILURE) {
+ 		TRACE(("bad authorized_keys permissions, or file doesn't exist"))
+ 	} else {
+ 		int fd;

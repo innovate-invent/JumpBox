@@ -2,7 +2,7 @@
 
 ## Overview
 
-JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. The remote session is not implemented yet; the build currently produces the toolbox only.
+JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. Its `agent` command serves an SSH session with an embedded [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html), so an operator can use the toolbox remotely. The agent works on Linux; other systems are untested.
 
 ## Building
 
@@ -28,17 +28,49 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 | `XNOTIFY_POLL_MS` | `100` ms | Compile-time interval of `tail -f` polling, set in `CFLAGS` by `scripts/cosmo-flags.sh` |
 | `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
 | `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
+| `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands; `0` leaves it out, and those commands refuse to run |
 
 ### Build Inputs
 
 - `toybox/`: submodule, pinned. `patches/toybox/` is applied in order to a copy.
 - `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows, built by `make cosmocc`.
+- `dropbear/`: submodule, pinned to a Dropbear release. `patches/dropbear/` is applied in order to a copy, and `config/dropbear.h` is its build configuration.
+- `commands/`: JumpBox's own toybox commands, copied into the toybox build.
 - `config/portable.config`: the toybox configuration.
 - `checksums/`: the checksums of cosmocc 4.0.2 (recorded by this project; no published value was found), cosmocc 3.9.2 (from Cosmopolitan's Makefile) and Zig (from ziglang.org).
 
+## Remote Sessions
+
+`toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent; only public-key login is accepted, with Ed25519 keys, and the login name must be that user's. A host key is generated for each run and kept in memory.
+
+```
+toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection
+toybox.com agent -l 0.0.0.0:2222     # listen on every address
+toybox.com agent -c support.example:2222   # connect out to the operator
+toybox.com agent                     # standard input and output
+```
+
+### Authorised Keys
+
+The agent reads `authorized_keys` from the directory given with `-k`, by default `/zip/jumpbox`: the file's own zip. To add the operator's key without rebuilding, add it to the zip, with the file named so that it ends in `.com` (`zip` would otherwise write a separate `.zip` file):
+
+```
+mkdir -p keys/jumpbox && cp operator.pub keys/jumpbox/authorized_keys
+(cd keys && zip -r ../toybox.com jumpbox)
+```
+
+The file's name must start with `toybox` (or name a command), since that is how it chooses what to run.
+
+### Operator Side
+
+- **Listening agent:** `ssh -p 2222 USER@HOST`.
+- **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL toybox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
+- **Agent connecting out:** accept the connection and run the client over it, for example `ssh -o ProxyCommand='nc -l -p 2222' USER@x`.
+- **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session.
+
 ## Testing
 
-- `make test`: quick checks of the built commands.
+- `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands under qemu.
@@ -52,4 +84,4 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 
 ## Licence
 
-JumpBox is under the [0BSD licence](LICENSE). The built file also contains toybox (0BSD) and Cosmopolitan (ISC, with third-party parts under their own licences).
+JumpBox is under the [0BSD licence](LICENSE). The built file also contains toybox (0BSD), Cosmopolitan (ISC, with third-party parts under their own licences) and Dropbear (MIT-style, with parts under their own licences; see `dropbear/LICENSE`).

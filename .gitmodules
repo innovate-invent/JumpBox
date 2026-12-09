@@ -7,3 +7,7 @@
 	url = https://github.com/innovate-invent/cosmopolitan.git
 	shallow = true
 	branch = jumpbox
+[submodule "dropbear"]
+	path = dropbear
+	url = https://github.com/mkj/dropbear.git
+	shallow = true

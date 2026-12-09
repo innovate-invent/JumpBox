@@ -1,0 +1,32 @@
+Make the /etc/shells check optional
+
+DROPBEAR_SVR_CHECK_SHELLS set to 0 accepts any login shell, for systems
+without /etc/shells.
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -277,6 +277,10 @@ group1 in Dropbear server too */
+    "stream". */
+ #define DROPBEAR_INETD_ANY_STREAM 0
+ 
++/* Set this to 0 to accept a login shell that isn't listed in /etc/shells,
++   for systems that have no such file. */
++#define DROPBEAR_SVR_CHECK_SHELLS 1
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/svr-auth.c b/src/svr-auth.c
+--- a/src/svr-auth.c
++++ b/src/svr-auth.c
+@@ -312,6 +312,9 @@ static int checkusername(const char *username, unsigned int userlen) {
+ 		usershell = "/bin/sh";
+ 	}
+ 
++#if !DROPBEAR_SVR_CHECK_SHELLS
++	goto goodshell;
++#endif
+ 	/* check the shell is valid. If /etc/shells doesn't exist, getusershell()
+ 	 * should return some standard shells like "/bin/sh" and "/bin/csh" (this
+ 	 * is platform-specific) */
