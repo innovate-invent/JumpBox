@@ -1,0 +1,149 @@
+Run the built-in scp for scp sessions
+
+With DROPBEAR_SVR_INTERNAL_SCP, in a multi-purpose binary that includes
+scp, a session command that is a plain "scp ..." runs that scp in the
+session's child instead of the one the user's shell finds, which the
+system may not have. The command is split into words with the shell's
+quoting rules; one with any other shell syntax goes to the shell as before.
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -304,6 +304,12 @@ group1 in Dropbear server too */
+    in place of the user's login shell. */
+ #define DROPBEAR_SVR_SHELL_OPTION 0
+ 
++/* Set this to 1 to run the scp built into a multi-purpose binary
++   (PROGRAMS including scp) for a session command that is a plain "scp ..."
++   with no shell syntax, instead of the scp found by the user's shell, for
++   systems that have none. */
++#define DROPBEAR_SVR_INTERNAL_SCP 0
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -48,6 +48,9 @@ static int noptycommand(struct Channel *channel, struct ChanSess *chansess);
+ static int ptycommand(struct Channel *channel, struct ChanSess *chansess);
+ static int sessionwinchange(const struct ChanSess *chansess);
+ static void execchild(const void *user_data_chansess);
++#if DROPBEAR_SVR_INTERNAL_SCP && defined(DBMULTI_scp)
++static void run_internal_scp(const char *cmd);
++#endif
+ static void addchildpid(struct ChanSess *chansess, pid_t pid);
+ static void sesssigchild_handler(int val);
+ static void closechansess(const struct Channel *channel);
+@@ -1065,6 +1068,12 @@ static void execchild(const void *user_data) {
+ 	svr_agentset(chansess);
+ #endif
+ 
++#if DROPBEAR_SVR_INTERNAL_SCP && defined(DBMULTI_scp)
++	if (chansess->cmd) {
++		run_internal_scp(chansess->cmd);
++	}
++#endif
++
+ 	usershell = m_strdup(get_user_shell());
+ 	run_shell_command(chansess->cmd, ses.maxfd, usershell);
+ 
+@@ -1072,6 +1081,98 @@ static void execchild(const void *user_data) {
+ 	dropbear_exit("Child failed");
+ }
+ 
++#if DROPBEAR_SVR_INTERNAL_SCP && defined(DBMULTI_scp)
++/* Split cmd into words as a POSIX shell would, for the quoting scp clients
++ * use: blanks separate words, single quotes keep everything up to the next
++ * one, and a backslash keeps the next character, except inside double quotes,
++ * where it does so only before $ ` " or \. Returns NULL, for the shell to
++ * run cmd instead, if cmd has an unterminated quote or any unquoted
++ * character that the shell would treat specially. The words are returned in
++ * one allocation after the array, freed with it. */
++static char **split_simple_command(const char *cmd, int *count) {
++	size_t len = strlen(cmd);
++	/* each word but the last takes at least two characters with its blank,
++	   so there are at most len/2 + 1 words, and the array's NULL */
++	size_t nmax = len / 2 + 2;
++	char **words = m_malloc(nmax * sizeof(*words) + len + 1);
++	char *out = (char *)(words + nmax);
++	const char *p = cmd;
++	int n = 0;
++
++	for (;;) {
++		while (*p == ' ' || *p == '\t') {
++			p++;
++		}
++		if (*p == '\0') {
++			break;
++		}
++		if (*p == '~' || *p == '#') {
++			/* home directory or comment */
++			goto notsimple;
++		}
++		words[n++] = out;
++		while (*p != '\0' && *p != ' ' && *p != '\t') {
++			if (*p == '\'') {
++				const char *end = strchr(p + 1, '\'');
++				if (end == NULL) {
++					goto notsimple;
++				}
++				memcpy(out, p + 1, end - p - 1);
++				out += end - p - 1;
++				p = end + 1;
++			} else if (*p == '"') {
++				for (p++; *p != '"'; p++) {
++					if (*p == '\0' || *p == '$' || *p == '`') {
++						goto notsimple;
++					}
++					if (*p == '\\' && p[1] != '\0' && strchr("$`\"\\", p[1])) {
++						p++;
++					}
++					*out++ = *p;
++				}
++				p++;
++			} else if (strchr("|&;<>()$`*?[\n", *p)) {
++				goto notsimple;
++			} else {
++				if (*p == '\\' && p[1] != '\0') {
++					p++;
++				}
++				*out++ = *p++;
++			}
++		}
++		*out++ = '\0';
++	}
++	words[n] = NULL;
++	*count = n;
++	return words;
++
++notsimple:
++	m_free(words);
++	return NULL;
++}
++
++/* Run the built-in scp for a command that is a plain "scp ...", in place of
++ * the shell. Returns if cmd is anything else. */
++static void run_internal_scp(const char *cmd) {
++	int argc;
++	unsigned int i;
++	char **argv = split_simple_command(cmd, &argc);
++
++	if (argv == NULL || argc == 0 || strcmp(argv[0], "scp") != 0) {
++		m_free(argv);
++		return;
++	}
++	/* as run_command() does before exec */
++	if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) {
++		dropbear_exit("signal() error");
++	}
++	for (i = 3; i <= ses.maxfd; i++) {
++		m_close(i);
++	}
++	exit(scp_main(argc, argv));
++}
++#endif
++
+ /* Set up the general chansession environment, in particular child-exit
+  * handling */
+ void svr_chansessinitialise() {

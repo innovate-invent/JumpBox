@@ -1,0 +1,85 @@
+Add an option to choose the session shell
+
+With DROPBEAR_SVR_SHELL_OPTION, "-S shell" runs sessions with that shell
+in place of the user's login shell, for systems whose account database
+names none that works there.
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -300,6 +300,10 @@ group1 in Dropbear server too */
+    whose clients may not know that user's name. The name given is logged. */
+ #define DROPBEAR_SVR_ANY_LOGIN_NAME 0
+ 
++/* Set this to 1 for a "-S shell" option, which runs sessions with that shell
++   in place of the user's login shell. */
++#define DROPBEAR_SVR_SHELL_OPTION 0
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/runopts.h b/src/runopts.h
+--- a/src/runopts.h
++++ b/src/runopts.h
+@@ -131,6 +131,10 @@ typedef struct svr_runopts {
+ 
+ 	int pass_on_env;
+ 
++#if DROPBEAR_SVR_SHELL_OPTION
++	char *shell;
++#endif
++
+ } svr_runopts;
+ 
+ extern svr_runopts svr_opts;
+diff --git a/src/svr-auth.c b/src/svr-auth.c
+--- a/src/svr-auth.c
++++ b/src/svr-auth.c
+@@ -258,6 +258,12 @@ static int checkusername(const char *username, unsigned int userlen) {
+ 		}
+ #else
+ 		fill_passwd(username);
++#endif
++#if DROPBEAR_SVR_SHELL_OPTION
++		if (svr_opts.shell && ses.authstate.pw_name) {
++			m_free(ses.authstate.pw_shell);
++			ses.authstate.pw_shell = m_strdup(svr_opts.shell);
++		}
+ #endif
+ 		ses.authstate.username = m_strdup(username);
+ 	} else {
+diff --git a/src/svr-runopts.c b/src/svr-runopts.c
+--- a/src/svr-runopts.c
++++ b/src/svr-runopts.c
+@@ -98,6 +98,9 @@ static void printhelp(const char * progname) {
+ 					"-a		Allow connections to forwarded ports from any host\n"
+ #endif
+ 					"-c command	Force executed command\n"
++#if DROPBEAR_SVR_SHELL_OPTION
++					"-S shell	Run sessions with shell instead of the login shell\n"
++#endif
+ 					"-p [address:]port\n"
+ 					"		Listen on specified tcp port (and optionally address),\n"
+ 					"		up to %d can be specified\n"
+@@ -183,6 +186,9 @@ void svr_getopts(int argc, char ** argv) {
+ 	svr_opts.noremotefwd = 0;
+ #endif
+ 	svr_opts.pass_on_env = 0;
++#if DROPBEAR_SVR_SHELL_OPTION
++	svr_opts.shell = NULL;
++#endif
+ 	svr_opts.reexec_childpipe = -1;
+ 
+ #ifndef DISABLE_ZLIB
+@@ -246,6 +252,11 @@ void svr_getopts(int argc, char ** argv) {
+ 				case 'e':
+ 					svr_opts.pass_on_env = 1;
+ 					break;
++#if DROPBEAR_SVR_SHELL_OPTION
++				case 'S':
++					next = &svr_opts.shell;
++					break;
++#endif
+ 
+ #if DROPBEAR_SVR_LOCALANYFWD
+ 				case 'j':

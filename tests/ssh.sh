@@ -60,5 +60,23 @@ hk(){
 t host-key-per-run "[ \"\$(hk 1)\" != \"\$(hk 2)\" ] && echo differ" differ
 t host-key-not-written "ls /etc/dropbear ~/.ssh/id_dropbear 2>&1 | grep -vc 'No such'" 0
 
+# Sessions: any login name, the agent's environment with its directory first
+# in PATH, and the shell the agent names.
+t any-login-name "$S $P nosuchuser@stdio echo hi" hi
+t login-name-logged "grep -c \"Login name 'nosuchuser' taken as '$USER'\" agent.log" 1
+t path-first "$S $P $USER@stdio 'echo \$PATH' | cut -d: -f1" "$PWD"
+t run-by-name "$S $P $USER@stdio toybox echo hi" hi
+t environment-kept "$S -o ProxyCommand='env JUMPBOX_TEST=kept $T agent -k keys 2>>agent.log' $USER@env 'echo \$JUMPBOX_TEST'" kept
+printf '#!/bin/sh\necho shell "$@"\n' > myshell; chmod +x myshell
+t shell-option "$S -o ProxyCommand='$T agent -k keys -s $PWD/myshell 2>>agent.log' $USER@sh echo hi" "shell -c echo hi"
+
+# scp -O runs the agent's own scp, here with no other scp in PATH.
+C="scp -O -q -i key $O -o ProxyCommand='env PATH=/nowhere $T agent -k keys 2>>agent.log'"
+t scp-upload "$C big $USER@scp:$PWD/up && cmp big up && echo same" same
+t scp-download "$C $USER@scp:$PWD/big down && cmp big down && echo same" same
+# A command with shell syntax goes to the shell, which finds no scp here.
+t scp-shell-syntax "$S -o ProxyCommand='env PATH=/nowhere $T agent -k keys 2>>agent.log' $USER@scp 'scp -t . </dev/null; echo \$?' 2>/dev/null" 127
+t scp-quoted-path "$C big \"$USER@scp:'$PWD/a b'\" && cmp big 'a b' && echo same" same
+
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255
 echo "--- agent log"; tail -5 agent.log

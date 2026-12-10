@@ -29,6 +29,7 @@
 #define DROPBEAR_SVR_MULTIUSER 0
 #define DROPBEAR_SVR_SINGLEUSER_ANY_KERNEL 1
 #define DROPBEAR_SVR_CHECK_SHELLS 0
+#define DROPBEAR_SVR_ANY_LOGIN_NAME 1
 
 /* The authorised keys come from the binary itself or the command line */
 #define DROPBEAR_SVR_PUBKEY_CHECK_PERMS 0
@@ -36,3 +37,9 @@
 /* A new host key for each run, never written to disk */
 #define DROPBEAR_DELAY_HOSTKEY 1
 #define DROPBEAR_SVR_EPHEMERAL_HOSTKEY 1
+
+/* Sessions keep the agent's PATH, which starts with JumpBox's directory, run
+ * the shell the agent names, and run JumpBox's own scp for scp commands */
+#define DROPBEAR_SVR_PASS_ON_PATH 1
+#define DROPBEAR_SVR_SHELL_OPTION 1
+#define DROPBEAR_SVR_INTERNAL_SCP 1

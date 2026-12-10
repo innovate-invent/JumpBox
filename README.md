@@ -41,7 +41,9 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 
 ## Remote Sessions
 
-`toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent; only public-key login is accepted, with Ed25519 keys, and the login name must be that user's. A host key is generated for each run and kept in memory.
+`toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
+
+A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell, or on Windows in `%ComSpec%`; `-s SHELL` chooses another.
 
 ```
 toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection
@@ -66,7 +68,7 @@ The file's name must start with `toybox` (or name a command), since that is how 
 - **Listening agent:** `ssh -p 2222 USER@HOST`.
 - **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL toybox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
 - **Agent connecting out:** accept the connection and run the client over it, for example `ssh -o ProxyCommand='nc -l -p 2222' USER@x`.
-- **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session.
+- **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session. The agent runs its own `scp` for these, so the machine needs none. A remote path is not expanded by a shell: quote one with spaces (`USER@x:'dir/a b'`), and give globs and `~` only where the machine has an `scp` of its own.
 
 ## Testing
 

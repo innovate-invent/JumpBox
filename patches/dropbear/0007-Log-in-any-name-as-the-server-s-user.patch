@@ -1,0 +1,48 @@
+Log in any name as the server's user
+
+With DROPBEAR_SVR_ANY_LOGIN_NAME, the account is looked up by the
+server's effective user ID instead of the name the client gives, so a
+single-user server accepts a client that doesn't know its user's name. A
+name that differs is logged.
+
+diff --git a/src/default_options.h b/src/default_options.h
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -295,6 +295,11 @@ group1 in Dropbear server too */
+    the server's environment, instead of replacing it with DEFAULT_PATH. */
+ #define DROPBEAR_SVR_PASS_ON_PATH 0
+ 
++/* Set this to 1 to log in any name a client gives as the user running the
++   server, for a server that runs as a single user (DROPBEAR_SVR_MULTIUSER 0)
++   whose clients may not know that user's name. The name given is logged. */
++#define DROPBEAR_SVR_ANY_LOGIN_NAME 0
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/svr-auth.c b/src/svr-auth.c
+--- a/src/svr-auth.c
++++ b/src/svr-auth.c
+@@ -243,7 +243,22 @@ static int checkusername(const char *username, unsigned int userlen) {
+ 
+ 	if (ses.authstate.username == NULL) {
+ 		/* first request */
++#if DROPBEAR_SVR_ANY_LOGIN_NAME
++		{
++			/* copied, since fill_passwd()'s getpwnam() may reuse the
++			 * buffer getpwuid() returned */
++			struct passwd *pw = getpwuid(geteuid());
++			char *name = m_strdup(pw ? pw->pw_name : username);
++			if (strcmp(name, username) != 0) {
++				dropbear_log(LOG_INFO, "Login name '%s' taken as '%s'",
++						username, name);
++			}
++			fill_passwd(name);
++			m_free(name);
++		}
++#else
+ 		fill_passwd(username);
++#endif
+ 		ses.authstate.username = m_strdup(username);
+ 	} else {
+ 		/* check username hasn't changed */

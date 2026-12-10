@@ -4,29 +4,34 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0l:c:k:[!lc]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0l:c:k:s:[!lc]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
   default y
   help
-    usage: agent [-l [ADDR:]PORT | -c HOST:PORT] [-k DIR]
+    usage: agent [-l [ADDR:]PORT | -c HOST:PORT] [-k DIR] [-s SHELL]
 
     Serve one SSH session, then exit. The session runs as the user who
-    started the agent, and only public-key login is accepted.
+    started the agent, whatever login name the client gives, and only
+    public-key login is accepted. Sessions get the agent's environment, with
+    the directory holding this program first in PATH, and "scp" commands run
+    this program's scp.
 
     The channel is standard input and output unless one of these is given:
     -l	Listen on a TCP port, on loopback unless ADDR is given, for one connection
     -c	Connect out to HOST:PORT and serve the session over that connection
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
+    -s	Shell for sessions (default: %ComSpec% on Windows, else the login shell)
 */
 
 #define FOR_agent
 #include "toys.h"
+#include <cosmo.h>
 
 GLOBALS(
-  char *k, *c, *l;
+  char *s, *k, *c, *l;
 )
 
 #if JUMPBOX_DROPBEAR
@@ -52,17 +57,37 @@ static char *split_port(char *spec, char **addr)
   return port;
 }
 
-// Run Dropbear on fd as descriptor 0. Doesn't return.
+// Run Dropbear on fd as descriptor 0. Doesn't return. Its -e passes the
+// agent's environment on to sessions, and with DROPBEAR_SVR_PASS_ON_PATH
+// that includes PATH.
 static void serve(int fd)
 {
-  char *argv[] = {"dropbear", "-i", "-R", "-E", "-D", TT.k, 0};
+  char *argv[] = {"dropbear", "-i", "-R", "-E", "-e", "-D", TT.k,
+    TT.s ? "-S" : 0, TT.s, 0};
 
   if (fd) {
     dup2(fd, 0);
     close(fd);
   }
-  dropbear_main(ARRAY_LEN(argv)-1, argv, 0);
+  dropbear_main(TT.s ? ARRAY_LEN(argv)-1 : ARRAY_LEN(argv)-3, argv, 0);
   xexit();
+}
+
+// Put the directory holding this program first in PATH, so sessions can run
+// it by name. Cosmopolitan gives PATH with ':' and '/' on every system,
+// converting Windows' form at start (libc/runtime/getdosenviron.c).
+static void path_prepend_program_dir(void)
+{
+  char *dir = xstrdup(GetProgramExecutableName()), *s = strrchr(dir, '/'),
+    *path = getenv("PATH");
+
+  if (s) {
+    *s = 0;
+    s = path && *path ? xmprintf("%s:%s", *dir ? dir : "/", path) : 0;
+    xsetenv("PATH", s ? s : *dir ? dir : "/");
+    free(s);
+  }
+  free(dir);
 }
 
 static void write_all(int fd, void *buf, size_t len)
@@ -77,6 +102,8 @@ void agent_main(void)
   pid_t pid;
 
   if (!TT.k) TT.k = "/zip/jumpbox";
+  if (!TT.s && IsWindows()) TT.s = getenv("ComSpec");
+  path_prepend_program_dir();
 
   if (TT.l) {
     char *addr = "127.0.0.1", *port = split_port(TT.l, &addr);
