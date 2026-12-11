@@ -43,7 +43,7 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 
 `toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
 
-A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell, or on Windows in `%ComSpec%`; `-s SHELL` chooses another.
+A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell; on Windows, which has none, in PowerShell, or where PowerShell is missing in `%ComSpec%` (`cmd.exe`) through `run -c` (see "Running Programs"). `-s SHELL` chooses another shell, which is run as `SHELL -c COMMAND`, so `cmd.exe` itself can't be given.
 
 ```
 toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection
@@ -51,6 +51,17 @@ toybox.com agent -l 0.0.0.0:2222     # listen on every address
 toybox.com agent -c support.example:2222   # connect out to the operator
 toybox.com agent                     # standard input and output
 ```
+
+### Running Programs
+
+`toybox.com run` starts a program the same way on every system and exits with its exit status:
+
+```
+toybox.com run -c 'LINE'          # LINE with /bin/sh -c, or on Windows %ComSpec% /d /s /c
+toybox.com run PROGRAM ARG...     # PROGRAM directly, searched for in PATH
+```
+
+On Windows, `-c` hands LINE to `cmd.exe` unchanged, quotes included. The binary run as `toybox.com -c LINE` does the same as `run -c LINE`, so it can be given wherever a shell is expected.
 
 ### Authorised Keys
 

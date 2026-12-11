@@ -23,12 +23,19 @@ config AGENT
     -c	Connect out to HOST:PORT and serve the session over that connection
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
-    -s	Shell for sessions (default: %ComSpec% on Windows, else the login shell)
+    -s	Shell for sessions (default: the login shell; on Windows PowerShell,
+    	or this program, whose "-c" runs a command line with %ComSpec%)
 */
 
 #define FOR_agent
 #include "toys.h"
 #include <cosmo.h>
+
+// How long Dropbear gets to finish once standard input has closed, after
+// which its socket pair is closed.
+#ifndef AGENT_STDIN_CLOSED_WAIT
+#define AGENT_STDIN_CLOSED_WAIT 2000 /* ms */
+#endif
 
 GLOBALS(
   char *s, *k, *c, *l;
@@ -75,19 +82,47 @@ static void serve(int fd)
 
 // Put the directory holding this program first in PATH, so sessions can run
 // it by name. Cosmopolitan gives PATH with ':' and '/' on every system,
-// converting Windows' form at start (libc/runtime/getdosenviron.c).
+// converting Windows' form at start (libc/runtime/getdosenviron.c), and
+// converts it back for a native program only when the value starts with a
+// drive, as /c/ (InsertString() in libc/calls/mkntenvblock.c). Its paths on
+// the system drive have none (/dir for C:\dir, __mkunixpath() in
+// libc/runtime/winmain.greg.c), so the drive is added from the variables
+// Cosmopolitan takes it from (__getcosmosdrive() in
+// libc/intrin/getcosmosdrive.c), whose names it gives in upper case.
 static void path_prepend_program_dir(void)
 {
   char *dir = xstrdup(GetProgramExecutableName()), *s = strrchr(dir, '/'),
-    *path = getenv("PATH");
+    *path = getenv("PATH"), *drive = "";
 
   if (s) {
     *s = 0;
-    s = path && *path ? xmprintf("%s:%s", *dir ? dir : "/", path) : 0;
-    xsetenv("PATH", s ? s : *dir ? dir : "/");
+    if (IsWindows() && *dir == '/' && !(isalpha(dir[1]) && dir[2] == '/')) {
+      if (!(s = getenv("COSMOSDRIVE")) || !isalpha(*s)) s = getenv("SYSTEMDRIVE");
+      drive = xmprintf("/%c", s && isalpha(*s) ? *s : 'C');
+    }
+    s = xmprintf("%s%s%s%s", drive, *dir || *drive ? dir : "/",
+      path && *path ? ":" : "", path && *path ? path : "");
+    xsetenv("PATH", s);
     free(s);
+    if (*drive) free(drive);
   }
   free(dir);
+}
+
+// The session shell on Windows, which has no login shell: PowerShell where
+// it is installed, else this program, which runs "-c LINE" with %ComSpec%
+// (the run command). Cosmopolitan gives environment names in upper case.
+static char *windows_session_shell(void)
+{
+  char *root = getenv("SYSTEMROOT"), *ps;
+
+  if (root) {
+    ps = xmprintf("%s/System32/WindowsPowerShell/v1.0/powershell.exe", root);
+    if (!access(ps, X_OK)) return ps;
+    free(ps);
+  }
+
+  return GetProgramExecutableName();
 }
 
 static void write_all(int fd, void *buf, size_t len)
@@ -102,7 +137,7 @@ void agent_main(void)
   pid_t pid;
 
   if (!TT.k) TT.k = "/zip/jumpbox";
-  if (!TT.s && IsWindows()) TT.s = getenv("ComSpec");
+  if (!TT.s && IsWindows()) TT.s = windows_session_shell();
   path_prepend_program_dir();
 
   if (TT.l) {
@@ -134,7 +169,14 @@ void agent_main(void)
     serve(sv[1]);
   }
   close(sv[1]);
-  pollinate(sv[0], 0, 1, sv[0], write_all, -1, -1);
+  // When standard input closes, pollinate() shuts down writing to Dropbear
+  // so it sees the end of input, and waits for it to close its end. On
+  // Windows the socket pair is a named pipe (libc/sock/socketpair-nt.c), where
+  // shutdown() fails with ENOTSOCK, so the wait is bounded and the pair closed
+  // after it. The client has gone by then, as an SSH client closes its output
+  // only when it exits.
+  pollinate(sv[0], 0, 1, sv[0], write_all, -1, AGENT_STDIN_CLOSED_WAIT);
+  close(sv[0]);
   toys.exitval = xwaitpid(pid);
 }
 #else

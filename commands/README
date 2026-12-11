@@ -1,3 +1,4 @@
 JumpBox commands
 
-Commands JumpBox adds to toybox: the remote session and what it needs.
+Commands JumpBox adds to toybox: the remote session and what it needs,
+and "run", which starts programs the same way on every system.

@@ -44,3 +44,8 @@ t kolkata "TZ=Asia/Kolkata $T date -d @0 +%H:%M" 05:30
 # Names any bytes can make up: newline, control character, trailing dot and space, malformed UTF-8
 odd(){ mkdir o; for n in $'a\nb' $'a\001b' a. 'a ' $'a\377'; do $T touch "o/$n" && $T mkdir "o/d$n" && $T touch m && $T mv m "o/m$n"; done; }
 t oddnames "odd; $T cp -a o p && $T tar cf o.tar o && mkdir q && $T tar xf o.tar -C q && diff -r o p && diff -r o q/o && ls -A o -b | wc -l" 15
+# run: a command line with the system's interpreter, or a program directly.
+t run-c "$T run -c 'echo \"a  b\"; exit 3'; echo \$?" "a  b
+3"
+t run-program "$T run printf '%s-' x 'y z'" "x-y z-"
+t run-multiplexer-c "$T -c 'echo hi'" hi

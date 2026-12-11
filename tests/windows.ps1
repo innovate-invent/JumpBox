@@ -168,5 +168,64 @@ Serve '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' {
   Ssh 'exit 7'
   Ssh "$work\toybox.exe sha256sum" $big
 }
+"--- agent"
+# The agent listens for one session, served by the embedded Dropbear, and
+# the client is Windows' own ssh.exe.
+New-Item -ItemType Directory -Force "$work\akeys" | Out-Null
+Copy-Item "$work\ck.pub" "$work\akeys\authorized_keys" -Force
+$script:port = 2400
+$client = "-i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
+# Start an agent with these options, run the client line through cmd, and
+# note whether the agent exited by itself afterwards.
+function Agent($options, $line) {
+  $script:port++
+  $e = Fresh 'agent.err'
+  $a = Start-Process $T -ArgumentList "agent -k $unixWork/akeys -l 127.0.0.1:$($script:port) $options" -NoNewWindow -PassThru -RedirectStandardError $e
+  $null = $a.Handle
+  Start-Sleep 2
+  $r = Timed 60 'cmd.exe' "/c $($line -replace 'PORT', $script:port)"
+  $script:agentExited = $a.WaitForExit(10000)
+  if (-not $script:agentExited) { Stop-Tree $a; "  agent log: $(Read-Text $e)" | Out-Host }
+  $r
+}
+function Agent-Ssh($options, $user, $command, $stdin) {
+  $line = "ssh.exe -p PORT $client $user@127.0.0.1 $command"
+  if ($stdin) { $line += " < `"$stdin`"" }
+  Agent $options $line
+}
+$sum = "$((Get-FileHash $big -Algorithm SHA256).Hash.ToLower())  -"
+$me = $env:USERNAME
+# The default shell, PowerShell.
+Check 'agent-command' (Agent-Ssh '' $me 'echo hi') 'hi'
+Check 'agent-exits' $script:agentExited 'True'
+$null = Agent-Ssh '' $me 'exit 7'
+Check 'agent-exit-status' $script:status 7
+# One quoted argument, so ssh.exe sends the command as it is.
+Check 'agent-quotes' (Agent-Ssh '' $me '"echo \"a  b\""') 'a  b'
+Check 'agent-input' (Agent-Ssh '' $me "$work\toybox.exe sha256sum" $big) $sum
+Check 'agent-any-login-name' (Agent-Ssh '' 'nosuchuser' 'echo hi') 'hi'
+Check 'agent-run-by-name' (Agent-Ssh '' $me 'toybox.exe echo hi') 'hi'
+# The fallback shell where PowerShell is missing: the binary itself, whose
+# -c runs the line with %ComSpec% unchanged.
+$fallback = "-s $unixWork/toybox.exe"
+Check 'fallback-quotes' (Agent-Ssh $fallback $me '"echo \"a  b\""') '"a  b"'
+$null = Agent-Ssh $fallback $me 'exit 9'
+Check 'fallback-exit-status' $script:status 9
+Check 'fallback-drive-path' (Agent-Ssh $fallback $me "$work\toybox.exe echo hi") 'hi'
+Check 'fallback-input' (Agent-Ssh $fallback $me "$work\toybox.exe sha256sum" $big) $sum
+Check 'fallback-exits' $script:agentExited 'True'
+# scp -O runs the agent's own scp, which takes Cosmopolitan's paths.
+function Unix-Path($path) { '/' + $path.Substring(0,1) + ($path.Substring(2) -replace '\\','/') }
+$scp = "scp.exe -O -q -P PORT $client"
+$up = Fresh 'up.bin'; $down = Fresh 'down.bin'
+$null = Agent '' "$scp `"$big`" $($me)@127.0.0.1:$(Unix-Path $up)"
+Check 'scp-upload' ((Get-FileHash $up -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $big).Hash) 'True'
+$null = Agent '' "$scp $($me)@127.0.0.1:$(Unix-Path $up) `"$down`""
+Check 'scp-download' ((Get-FileHash $down -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $big).Hash) 'True'
+"--- run"
+Check 'run-c-drive-path' (Timed 30 $T "run -c `"$work\toybox.exe echo hi`"") 'hi'
+$null = Timed 30 $T 'run -c "exit 5"'
+Check 'run-c-exit-status' $script:status 5
+Check 'run-program' (Timed 30 $T 'run cmd.exe /c echo direct') 'direct'
 "$script:failures failed"
 exit [int]($script:failures -gt 0)

@@ -1,0 +1,20 @@
+Run "run -c LINE" for the multiplexer's -c, the form a program such as an SSH
+server runs its shell in, so the binary can serve as a shell.
+
+--- a/main.c
++++ b/main.c
+@@ -307,6 +307,14 @@
+   char *toy_paths[] = {"usr/", "bin/", "sbin/", 0}, *s = toys.argv[1];
+   int i, j, len = 0;
+   unsigned width = 80;
++  struct toy_list *tl;
++
++  // "toybox -c LINE", the form a program runs its shell in, runs
++  // "run -c LINE", so this binary can serve as a shell.
++  if (s && !strcmp(s, "-c") && (tl = toy_find("run"))) {
++    toys.argv[0] = "run";
++    toy_exec_which(tl, toys.argv);
++  }
+ 
+   // fast path: try to exec immediately.
+   // (Leave toys.which null to disable suid return logic.)
