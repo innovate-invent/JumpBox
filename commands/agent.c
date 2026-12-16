@@ -4,13 +4,13 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0l:c:k:s:[!lc]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0l:c:k:s:t:b#r:w:o*[!lctr][!lctw]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
   default y
   help
-    usage: agent [-l [ADDR:]PORT | -c HOST:PORT] [-k DIR] [-s SHELL]
+    usage: agent [-l [ADDR:]PORT | -c HOST:PORT | -t TTY [-b BAUD] | -r FILE -w FILE] [-o KEY=VALUE]... [-k DIR] [-s SHELL]
 
     Serve one SSH session, then exit. The session runs as the user who
     started the agent, whatever login name the client gives, and only
@@ -21,6 +21,15 @@ config AGENT
     The channel is standard input and output unless one of these is given:
     -l	Listen on a TCP port, on loopback unless ADDR is given, for one connection
     -c	Connect out to HOST:PORT and serve the session over that connection
+    -t	Serve over the serial device TTY (/dev/ttyACM0, COM3), at -b BAUD
+    	(default 115200)
+    -r	With -w, serve over a pair of files: read FILE, written by the
+    	other side, and write -w FILE, created if missing
+
+    Serial and file pairs carry the session with a link layer, tuned with
+    -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
+    (ms, 10), and for file pairs slots (64), slot-size (bytes, 4096) and poll
+    (ms, 10). Both sides must use the same slots and slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,
@@ -38,7 +47,10 @@ config AGENT
 #endif
 
 GLOBALS(
-  char *s, *k, *c, *l;
+  struct arg_list *o;
+  char *w, *r;
+  long b;
+  char *t, *s, *k, *c, *l;
 )
 
 #if JUMPBOX_DROPBEAR
@@ -46,6 +58,46 @@ GLOBALS(
 // it serves one session on descriptor 0, which must be a socket or, with
 // DROPBEAR_INETD_ANY_STREAM, a socket pair, and exits when it ends.
 int dropbear_main(int argc, char **argv, const char *multipath);
+
+#if JUMPBOX_LINK
+#include "channel.h"
+#include "linklayer.h"
+
+static void serve(int fd);
+
+// In relay.c.
+void relay_channel_open(struct channel *ch, struct linklayer_options *o,
+  char *tty, long baud, char *read_file, char *write_file,
+  struct arg_list *opts);
+
+// Serve the session over a serial line or file pair, through the link layer
+// and a socket pair to Dropbear. Doesn't return.
+static void serve_link(void)
+{
+  struct linklayer_options o;
+  struct channel ch;
+  int sv[2], rc;
+  pid_t pid;
+
+  relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w, TT.o);
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) perror_exit("socketpair");
+  if (!(pid = xfork())) {
+    ch.ops->close(&ch);
+    close(sv[0]);
+    serve(sv[1]);
+  }
+  close(sv[1]);
+  signal(SIGPIPE, SIG_IGN);
+  // The client starts the session, so take its conversation.
+  rc = linklayer_relay(&ch, &o, 0, sv[0], sv[0]);
+  if (rc) perror_msg("link");
+  close(sv[0]);
+  ch.ops->close(&ch);
+  toys.exitval = xwaitpid(pid);
+  if (rc && !toys.exitval) toys.exitval = 1;
+  xexit();
+}
+#endif
 
 // Split [ADDR:]PORT at its last colon, removing brackets from an IPv6 ADDR.
 // ADDR is left alone when there is none.
@@ -136,6 +188,7 @@ void agent_main(void)
   socklen_t len = sizeof(type);
   pid_t pid;
 
+  if (TT.o && !TT.t && !TT.r && !TT.w) error_exit("-o needs -t, or -r and -w");
   if (!TT.k) TT.k = "/zip/jumpbox";
   if (!TT.s && IsWindows()) TT.s = windows_session_shell();
   path_prepend_program_dir();
@@ -157,6 +210,12 @@ void agent_main(void)
     if (!host) error_exit("-c needs HOST:PORT");
     serve(xconnectany(xgetaddrinfo(host, port, AF_UNSPEC, SOCK_STREAM, 0, 0)));
   }
+
+#if JUMPBOX_LINK
+  if (TT.t || TT.r || TT.w) serve_link();
+#else
+  if (TT.t || TT.r || TT.w) error_exit("built without the link layer");
+#endif
 
   // Standard input that is already a socket, as from inetd, is used as it is.
   if (!getsockopt(0, SOL_SOCKET, SO_TYPE, &type, &len)) serve(0);

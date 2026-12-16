@@ -11,3 +11,11 @@
 	path = dropbear
 	url = https://github.com/mkj/dropbear.git
 	shallow = true
+[submodule "kcp"]
+	path = kcp
+	url = https://github.com/skywind3000/kcp.git
+	shallow = true
+[submodule "cobs-c"]
+	path = cobs-c
+	url = https://github.com/cmcqueen/cobs-c.git
+	shallow = true

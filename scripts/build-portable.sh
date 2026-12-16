@@ -12,11 +12,13 @@ mkdir toys/jumpbox
 cp /src/commands/* toys/jumpbox/
 . /src/scripts/cosmo-flags.sh
 export CC=cosmocc HOSTCC=gcc NOSTRIP=1 LDOPTIMIZE=-Wl,--gc-sections
-# DROPBEAR=1 links Dropbear in for the agent and scp commands, which otherwise
-# refuse to run.
+# DROPBEAR=1 links Dropbear in for the agent and scp commands, and the link
+# layer for the agent and relay commands, which otherwise refuse to run.
 if [ "$DROPBEAR" = 1 ]; then
   /src/scripts/build-dropbear.sh /tmp/dropbear-obj
-  export CFLAGS="$CFLAGS -DJUMPBOX_DROPBEAR=1" LDFLAGS="$LDFLAGS /tmp/dropbear-obj/dropbear.o"
+  /src/scripts/build-link.sh /tmp/link-obj
+  export CFLAGS="$CFLAGS -DJUMPBOX_DROPBEAR=1 -DJUMPBOX_LINK=1 -I/src/link" \
+    LDFLAGS="$LDFLAGS /tmp/dropbear-obj/dropbear.o /tmp/link-obj/link.o"
 fi
 KCONFIG_ALLCONFIG=/src/config/portable.config scripts/genconfig.sh -n > /dev/null
 OUTNAME=toybox.com CPUS=$(($(nproc) - 1)) scripts/make.sh

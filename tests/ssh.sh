@@ -2,6 +2,7 @@
 # OpenSSH's client, on Linux (the test container) or macOS.
 # Usage: ssh.sh [APE [LAUNCHER...]]. APE defaults to /out/toybox.com, built
 # with DROPBEAR=1; LAUNCHER, such as `qemu-aarch64 ape-aarch64.elf`, runs it.
+tests=$(cd "$(dirname "$0")" && pwd)
 ape=$(cd "$(dirname "${1:-/out/toybox.com}")" && pwd)/$(basename "${1:-/out/toybox.com}")
 shift
 # The launcher is named by full path: some checks clear PATH before it runs.
@@ -93,6 +94,34 @@ t scp-download "$C $USER@scp:$PWD/big down && cmp big down && echo same" same
 # A command with shell syntax goes to the shell, which finds no scp here.
 t scp-shell-syntax "$S -o ProxyCommand='env PATH=/nowhere $T agent -k keys 2>>agent.log' $USER@scp 'scp -t . </dev/null; echo \$?' 2>/dev/null" 127
 t scp-quoted-path "$C big \"$USER@scp:'$PWD/a b'\" && cmp big 'a b' && echo same" same
+
+# Serial lines and file pairs, through the link layer, with relay on the
+# client's side. serial-line.py stands in for a serial line, noisy if asked.
+R="$S -o ProxyCommand='$T relay"
+head -c 200000 /dev/urandom > small
+files(){ $T agent -k keys -r m2a -w a2m "$@" 2>>agent.log & A=$!; }
+files; t files-command "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
+wait $A; rc=$?; t files-agent-exits "echo $rc" 0
+files; t files-input "$R -r a2m -w m2a 2>>relay.log' $USER@files toybox sha256sum < big | cut -c1-64" "$(sum big)"
+wait $A
+files; t files-exit-status "$R -r a2m -w m2a 2>>relay.log' $USER@files exit 7; echo \$?" 7
+wait $A
+files -o slots=8; t files-slots-differ "$R -r a2m -w m2a' $USER@files echo hi 2>&1 | grep -c 'Protocol error'" 1
+wait $A
+rm -f m2a a2m
+
+line(){ python3 "$tests/serial-line.py" $PWD/tty-a $PWD/tty-r "$@" & L=$!; for i in $(seq 50); do [ -e tty-r ] && break; sleep 0.1; done; }
+serial(){ $T agent -k keys -t $PWD/tty-a "$@" 2>>agent.log & A=$!; }
+line; serial
+t serial-command "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
+wait $A; rc=$?; t serial-agent-exits "echo $rc" 0
+serial; t serial-input "$R -t $PWD/tty-r 2>>relay.log' $USER@serial toybox sha256sum < big | cut -c1-64" "$(sum big)"
+wait $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
+# One byte in 1,000 lost and another corrupted: two-thirds of 512-byte frames
+# would be damaged, so the MTU is smaller.
+line 0.001 0.001; serial -o mtu=128
+t serial-noisy-input "$R -o mtu=128 -t $PWD/tty-r 2>>relay.log' $USER@serial toybox sha256sum < small | cut -c1-64" "$(sum small)"
+wait $A; kill $L; wait $L 2>/dev/null
 
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255
 echo "--- agent log"; tail -5 agent.log

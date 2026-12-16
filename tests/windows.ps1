@@ -180,7 +180,9 @@ $client = "-i ck -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsF
 function Agent($options, $line) {
   $script:port++
   $e = Fresh 'agent.err'
-  $a = Start-Process $T -ArgumentList "agent -k $unixWork/akeys -l 127.0.0.1:$($script:port) $options" -NoNewWindow -PassThru -RedirectStandardError $e
+  # Serial lines and file pairs are channels of their own, not TCP.
+  $listen = if ($options -match '(^| )-[rt] ') { '' } else { "-l 127.0.0.1:$($script:port)" }
+  $a = Start-Process $T -ArgumentList "agent -k $unixWork/akeys $listen $options" -NoNewWindow -PassThru -RedirectStandardError $e
   $null = $a.Handle
   Start-Sleep 2
   $r = Timed 60 'cmd.exe' "/c $($line -replace 'PORT', $script:port)"
@@ -222,6 +224,16 @@ $null = Agent '' "$scp `"$big`" $($me)@127.0.0.1:$(Unix-Path $up)"
 Check 'scp-upload' ((Get-FileHash $up -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $big).Hash) 'True'
 $null = Agent '' "$scp $($me)@127.0.0.1:$(Unix-Path $up) `"$down`""
 Check 'scp-download' ((Get-FileHash $down -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $big).Hash) 'True'
+# A file pair, through the link layer, with relay as ssh.exe's ProxyCommand.
+function Files-Ssh($command, $stdin) {
+  $m2a = Fresh 'm2a'; $a2m = Fresh 'a2m'
+  $line = "ssh.exe $client -o `"ProxyCommand=$work\toybox.exe relay -r $a2m -w $m2a`" $me@files $command"
+  if ($stdin) { $line += " < `"$stdin`"" }
+  Agent "-r $(Unix-Path $m2a) -w $(Unix-Path $a2m)" $line
+}
+Check 'files-command' (Files-Ssh 'echo hi') 'hi'
+Check 'files-exits' $script:agentExited 'True'
+Check 'files-input' (Files-Ssh "$work\toybox.exe sha256sum" $big) $sum
 "--- run"
 Check 'run-c-drive-path' (Timed 30 $T "run -c `"$work\toybox.exe echo hi`"") 'hi'
 $null = Timed 30 $T 'run -c "exit 5"'

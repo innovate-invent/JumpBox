@@ -2,7 +2,7 @@
 
 ## Overview
 
-JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. Its `agent` command serves an SSH session with an embedded [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html), so an operator can use the toolbox remotely. The agent has been tested on Linux (x86-64, and aarch64 under qemu) and Windows Server 2025.
+JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. Its `agent` command serves an SSH session with an embedded [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html), so an operator can use the toolbox remotely. The agent has been tested on Linux (x86-64, and aarch64 under qemu), Windows Server 2025 and macOS 15 on Apple Silicon.
 
 ## Building
 
@@ -28,13 +28,16 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 | `XNOTIFY_POLL_MS` | `100` ms | Compile-time interval of `tail -f` polling, set in `CFLAGS` by `scripts/cosmo-flags.sh` |
 | `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
 | `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
-| `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands; `0` leaves it out, and those commands refuse to run |
+| `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands, and the link layer for `agent` and `relay`; `0` leaves them out, and those commands refuse to run |
+| `KCP_DIR` | `kcp` | Checkout of KCP to build the link layer with; it must hold `ikcp.c` and `ikcp.h` |
+| `COBS_DIR` | `cobs-c` | Checkout of cobs-c to build the link layer with; it must hold `cobs.c` and `cobs.h` |
 
 ### Build Inputs
 
 - `toybox/`: submodule, pinned. `patches/toybox/` is applied in order to a copy.
 - `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows, built by `make cosmocc`.
 - `dropbear/`: submodule, pinned to a Dropbear release. `patches/dropbear/` is applied in order to a copy, and `config/dropbear.h` is its build configuration.
+- `kcp/` and `cobs-c/`: submodules, pinned. With `link/`, the link layer for serial lines and file pairs, they are built into one object by `scripts/build-link.sh`.
 - `commands/`: JumpBox's own toybox commands, copied into the toybox build.
 - `config/portable.config`: the toybox configuration.
 - `checksums/`: the checksums of cosmocc 4.0.2 (recorded by this project; no published value was found), cosmocc 3.9.2 (from Cosmopolitan's Makefile) and Zig (from ziglang.org).
@@ -50,7 +53,26 @@ toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connecti
 toybox.com agent -l 0.0.0.0:2222     # listen on every address
 toybox.com agent -c support.example:2222   # connect out to the operator
 toybox.com agent                     # standard input and output
+toybox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b BAUD
+toybox.com agent -r in -w out        # a pair of files: read in, write out
 ```
+
+### Serial Lines and File Pairs
+
+A serial line may drop or corrupt bytes, and a file pair carries fixed-size slots, so over these the session runs through a link layer: [KCP](https://github.com/skywind3000/kcp) retransmits what is lost, and every packet carries a CRC32. On a serial line each packet is [COBS](https://github.com/cmcqueen/cobs-c)-encoded and ends with a zero byte, so the receiver finds the next packet after noise. `-o KEY=VALUE`, repeatable, tunes it on both the agent and `relay`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mtu` | 512 | Largest KCP segment in bytes, 50 or more. On a noisy line, a smaller one loses less to each error: at one byte in 1,000 damaged, 512-byte frames mostly fail, and 128-byte ones carry a session. |
+| `window` | 32 | Segments in flight each way |
+| `interval` | 10 | KCP's update interval, ms |
+| `slots` | 64 | File pair: slots in each file |
+| `slot-size` | 4096 | File pair: bytes in each slot, at least `mtu` plus 17 |
+| `poll` | 10 | File pair: ms between reads |
+
+The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE` and `LINKLAYER_POLL`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
+
+Each file of a pair holds a header and a ring of slots, and is created at its full size if missing; an existing file large enough is used as it is, so it can be preallocated on storage both sides reach. Each side reads the other's file only once that side has seen its own, so files left by an earlier run are never taken for a new one. The host's cache is not bypassed yet, so a file pair works between programs on one machine, but not yet across storage another device writes.
 
 ### Running Programs
 
@@ -78,12 +100,13 @@ The file's name must start with `toybox` (or name a command), since that is how 
 
 - **Listening agent:** `ssh -p 2222 USER@HOST`.
 - **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL toybox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
+- **Agent on a serial line or file pair:** `ssh -o ProxyCommand='toybox.com relay -t /dev/ttyUSB0' USER@x`, or `relay -r out -w in` for a file pair, with the agent's files swapped and the same `-o` settings. `relay` carries its standard input and output through the link layer until either side closes.
 - **Agent connecting out:** accept the connection and run the client over it, for example `ssh -o ProxyCommand='nc -l -p 2222' USER@x`.
 - **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session. The agent runs its own `scp` for these, so the machine needs none. A remote path is not expanded by a shell: quote one with spaces (`USER@x:'dir/a b'`), and give globs and `~` only where the machine has an `scp` of its own.
 
 ## Testing
 
-- `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client.
+- `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client. Serial lines are simulated, clean and noisy, by `tests/serial-line.py`, which joins two pseudo-terminals.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.

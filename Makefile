@@ -29,7 +29,19 @@ DROPBEAR ?= 1
 ifeq ($(filter 0 1,$(DROPBEAR)),)
 $(error DROPBEAR must be 0 or 1)
 endif
-RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro)
+# Checkouts of KCP and cobs-c for the link layer, built in with DROPBEAR=1.
+KCP_DIR ?= kcp
+COBS_DIR ?= cobs-c
+ifeq ($(DROPBEAR),1)
+ifneq ($(words $(wildcard $(KCP_DIR)/ikcp.c $(KCP_DIR)/ikcp.h)),2)
+$(error KCP_DIR=$(KCP_DIR) has no ikcp.c and ikcp.h: run git submodule update --init kcp)
+endif
+ifneq ($(words $(wildcard $(COBS_DIR)/cobs.c $(COBS_DIR)/cobs.h)),2)
+$(error COBS_DIR=$(COBS_DIR) has no cobs.c and cobs.h: run git submodule update --init cobs-c)
+endif
+endif
+RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
+  -v $(abspath $(KCP_DIR)):/kcp:ro -v $(abspath $(COBS_DIR)):/cobs:ro
 
 DROPBEAR_TAR = dropbear-2026.94.tar.bz2
 DROPBEAR_URL ?= https://matt.ucc.asn.au/dropbear/releases/$(DROPBEAR_TAR)

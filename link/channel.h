@@ -1,0 +1,57 @@
+/* channel.h - Channels that carry a session between operator and machine
+ *
+ * Copyright 2026 The JumpBox authors
+ *
+ * A channel moves bytes, or whole messages, between the two sides. Channels
+ * that may lose or corrupt data, or that carry fixed-size messages, run the
+ * link layer (linklayer.h) over them. TCP and standard input and output are
+ * reliable byte streams already and are used as plain descriptors.
+ */
+#ifndef JUMPBOX_CHANNEL_H
+#define JUMPBOX_CHANNEL_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+// Serial speed when none is given.
+#define CHANNEL_SERIAL_BAUD 115200 /* bit/s */
+
+struct channel;
+
+struct channel_ops {
+  // Read what is waiting, without waiting for more: up to len bytes of a
+  // stream, or one whole message. Returns 0 when nothing is waiting and -1
+  // on error.
+  ssize_t (*read)(struct channel *ch, void *buf, size_t len);
+  // Write without waiting: as many bytes of a stream as fit, maybe 0, or one
+  // whole message, which a message channel drops when it has no room, as
+  // the link layer sends it again. Returns the bytes taken, or -1 on error.
+  ssize_t (*write)(struct channel *ch, const void *buf, size_t len);
+  void (*close)(struct channel *ch);
+};
+
+struct channel {
+  const struct channel_ops *ops;
+  // A descriptor that polls readable when data is waiting, or -1 when the
+  // channel must be read every poll_interval instead.
+  int fd;
+  int poll_interval; /* ms */
+  // Set when read and write carry whole messages, of at most message_size
+  // bytes, rather than a byte stream.
+  int messages;
+  size_t message_size; /* bytes */
+  void *priv;
+};
+
+// Open a serial device in raw mode at baud bit/s: /dev/ttyACM0,
+// /dev/cu.usbmodem1 or COM3, say. Returns 0, or -1 with errno set.
+int channel_serial_open(struct channel *ch, const char *path, int baud);
+
+// Open a file pair: read_path is written by the other side, and write_path,
+// created when missing, by this one. Each holds a header and a ring of slots
+// slots of slot_size bytes, read every poll ms. Returns 0, or -1 with errno
+// set.
+int channel_files_open(struct channel *ch, const char *read_path,
+  const char *write_path, int slots, int slot_size, int poll);
+
+#endif

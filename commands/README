@@ -1,4 +1,5 @@
 JumpBox commands
 
 Commands JumpBox adds to toybox: the remote session and what it needs,
+"relay", which carries it over a serial line or file pair from the operator,
 and "run", which starts programs the same way on every system.
