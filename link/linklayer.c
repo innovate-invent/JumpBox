@@ -52,6 +52,9 @@ struct link {
   // out_len bytes, of which out_off have been written.
   size_t out_size, out_len, out_off;
   int rx_overflow, closed, out_closed;
+  // When this session's other side was last heard from, and when sent data
+  // last started waiting for an acknowledgement.
+  uint32_t heard, waiting;
 };
 
 void linklayer_options_init(struct linklayer_options *o)
@@ -63,6 +66,7 @@ void linklayer_options_init(struct linklayer_options *o)
     .slots = LINKLAYER_SLOTS,
     .slot_size = LINKLAYER_SLOT_SIZE,
     .poll = LINKLAYER_POLL,
+    .timeout = LINKLAYER_TIMEOUT,
   };
 }
 
@@ -80,6 +84,7 @@ int linklayer_options_set(struct linklayer_options *o, const char *key_value)
     {"slots", offsetof(struct linklayer_options, slots), 1},
     {"slot-size", offsetof(struct linklayer_options, slot_size), 64},
     {"poll", offsetof(struct linklayer_options, poll), 1},
+    {"timeout", offsetof(struct linklayer_options, timeout), 0},
   };
   const char *eq = strchr(key_value, '=');
   char *end;
@@ -206,7 +211,7 @@ static void receive_packet(struct link *l, unsigned char *p, size_t len)
     // The side that passed conv 0 takes the first segment's conversation;
     // KCP then drops segments of any other (ikcp_input()).
     if (!l->kcp) link_start(l, ikcp_getconv(p));
-    ikcp_input(l->kcp, (char *)p, len);
+    if (!ikcp_input(l->kcp, (char *)p, len)) l->heard = now_ms();
     break;
   }
 }
@@ -279,6 +284,24 @@ static int link_deliver(struct link *l, int out)
   }
 }
 
+// Whether the other side has said nothing for the timeout while something
+// sent waited for its acknowledgement. Silence while nothing is waiting is an
+// idle session, not a lost one: the wait is timed from whichever is later,
+// the last packet heard or the start of the wait.
+static int link_timed_out(struct link *l, uint32_t t)
+{
+  uint32_t since;
+
+  if (!ikcp_waitsnd(l->kcp)) {
+    l->waiting = 0;
+    return 0;
+  }
+  if (!l->waiting) l->waiting = t;
+  since = (int32_t)(l->heard - l->waiting) > 0 ? l->heard : l->waiting;
+
+  return l->o->timeout && t - since >= (uint32_t)l->o->timeout * 1000;
+}
+
 static int link_relay(struct link *l, uint32_t conv, int in, int out)
 {
   struct pollfd pfd[3];
@@ -300,7 +323,7 @@ static int link_relay(struct link *l, uint32_t conv, int in, int out)
         }
         return 0;
       }
-      if (l->kcp->state == (IUINT32)-1) {
+      if (l->kcp->state == (IUINT32)-1 || link_timed_out(l, t)) {
         errno = ETIMEDOUT;
         return -1;
       }

@@ -4,13 +4,13 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0l:c:k:s:t:b#r:w:o*[!lctr][!lctw]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0l:c:k:s:t:b#r:w:o*K#<0[!lctr][!lctw]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
   default y
   help
-    usage: agent [-l [ADDR:]PORT | -c HOST:PORT | -t TTY [-b BAUD] | -r FILE -w FILE] [-o KEY=VALUE]... [-k DIR] [-s SHELL]
+    usage: agent [-l [ADDR:]PORT | -c HOST:PORT | -t TTY [-b BAUD] | -r FILE -w FILE] [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
 
     Serve one SSH session, then exit. The session runs as the user who
     started the agent, whatever login name the client gives, and only
@@ -29,11 +29,16 @@ config AGENT
     Serial and file pairs carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), and for file pairs slots (64), slot-size (bytes, 4096) and poll
-    (ms, 10). Both sides must use the same slots and slot-size.
+    (ms, 10), timeout (s, 60: end the session when the other side has not
+    answered for that long; 0 is never), and for file pairs slots (64),
+    slot-size (bytes, 4096) and poll (ms, 10). Both sides must use the same
+    slots and slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,
     	or this program, whose "-c" runs a command line with %ComSpec%)
+    -K	Ask a quiet client for a reply every SECONDS, ending the session after
+    	3 go unanswered (default 30, 0 is never)
 */
 
 #define FOR_agent
@@ -46,7 +51,14 @@ config AGENT
 #define AGENT_STDIN_CLOSED_WAIT 2000 /* ms */
 #endif
 
+// How often Dropbear asks a quiet client for a reply, so a client that has
+// vanished ends the session rather than leaving it waiting.
+#ifndef AGENT_KEEPALIVE
+#define AGENT_KEEPALIVE 30 /* s */
+#endif
+
 GLOBALS(
+  long K;
   struct arg_list *o;
   char *w, *r;
   long b;
@@ -121,9 +133,10 @@ static char *split_port(char *spec, char **addr)
 // that includes PATH.
 static void serve(int fd)
 {
-  char *argv[] = {"dropbear", "-i", "-R", "-E", "-e", "-D", TT.k,
-    TT.s ? "-S" : 0, TT.s, 0};
+  char keepalive[24], *argv[] = {"dropbear", "-i", "-R", "-E", "-e",
+    "-D", TT.k, "-K", keepalive, TT.s ? "-S" : 0, TT.s, 0};
 
+  sprintf(keepalive, "%ld", FLAG(K) ? TT.K : AGENT_KEEPALIVE);
   if (fd) {
     dup2(fd, 0);
     close(fd);

@@ -41,6 +41,9 @@
 #ifndef LINKLAYER_POLL
 #define LINKLAYER_POLL 10 /* ms */
 #endif
+#ifndef LINKLAYER_TIMEOUT
+#define LINKLAYER_TIMEOUT 60 /* s */
+#endif
 
 struct linklayer_options {
   int mtu;       // largest KCP segment, with its 24-byte header
@@ -49,6 +52,8 @@ struct linklayer_options {
   int slots;     // file pair: slots in each file
   int slot_size; // file pair: bytes in each slot, and in the header
   int poll;      // file pair: interval between reads
+  int timeout;   // s: end the link when something sent has waited this long
+                 // for an acknowledgement with nothing heard; 0 is never
 };
 
 // Fill o with the defaults above.
@@ -64,7 +69,8 @@ int linklayer_options_set(struct linklayer_options *o, const char *key_value);
 // first valid packet it receives, ignoring packets with any other. Writes
 // to out need SIGPIPE ignored, so a closed out ends the session. Returns 0
 // when either side has closed, having first sent everything read from in, or
-// -1 with errno set: ETIMEDOUT when the other side stops answering.
+// -1 with errno set: ETIMEDOUT when the other side stops answering, after
+// o's timeout, or when KCP gives up on a segment.
 int linklayer_relay(struct channel *ch, const struct linklayer_options *o,
   uint32_t conv, int in, int out);
 

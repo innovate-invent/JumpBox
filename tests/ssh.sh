@@ -108,6 +108,24 @@ files; t files-exit-status "$R -r a2m -w m2a 2>>relay.log' $USER@files exit 7; e
 wait $A
 files -o slots=8; t files-slots-differ "$R -r a2m -w m2a' $USER@files echo hi 2>&1 | grep -c 'Protocol error'" 1
 wait $A
+# A side that vanishes mid-session, killed outright as Windows' ssh kills its
+# ProxyCommand: the other side must notice within seconds, with short
+# keepalive and timeout settings. logins waits for one more login than now.
+logins(){ n=$(grep -c 'auth succeeded' agent.log); for i in $(seq 100); do [ "$(grep -c 'auth succeeded' agent.log)" -gt "$n" ] && break; sleep 0.1; done; }
+gone(){ for i in $(seq 150); do kill -0 $1 2>/dev/null || { echo gone; return; }; sleep 0.1; done; echo running; }
+n=$(grep -c 'auth succeeded' agent.log)
+files -K 1 -o timeout=3
+eval "$R -r a2m -w m2a 2>>relay.log' $USER@files sleep 100 &"; C=$!
+logins; pkill -9 -f 'relay -r a2m'; kill -9 $C
+t files-operator-vanishes "gone $A" gone
+wait $A 2>/dev/null
+# ServerAliveCountMax keeps ssh from giving up itself, so only relay's
+# timeout can end the session.
+files
+eval "$R -o timeout=3 -r a2m -w m2a 2>>relay.log' -o ServerAliveInterval=1 -o ServerAliveCountMax=1000 $USER@files sleep 100 &"; C=$!
+logins; pkill -9 -f 'agent -k keys -r m2a'
+t files-agent-vanishes "gone $C" gone
+wait $C $A 2>/dev/null
 rm -f m2a a2m
 
 line(){ python3 "$tests/serial-line.py" $PWD/tty-a $PWD/tty-r "$@" & L=$!; for i in $(seq 50); do [ -e tty-r ] && break; sleep 0.1; done; }

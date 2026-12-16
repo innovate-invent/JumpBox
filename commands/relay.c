@@ -19,11 +19,14 @@ config RELAY
 
       ssh -o ProxyCommand='relay -t /dev/ttyUSB0' user@machine
 
+    Add -o ServerAliveInterval=30 to ssh so that a vanished agent ends the
+    session: the link times out only while something waits to be answered.
+
     -t	Serial device TTY (/dev/ttyUSB0, COM3), at -b BAUD (default 115200)
     -r	With -w, read FILE, written by the agent, and write -w FILE, created
     	if missing
-    -o	Link layer setting, as for agent: mtu, window, interval, slots,
-    	slot-size or poll
+    -o	Link layer setting, as for agent: mtu, window, interval, timeout,
+    	slots, slot-size or poll
 */
 
 #define FOR_relay

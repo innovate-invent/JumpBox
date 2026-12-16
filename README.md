@@ -57,6 +57,12 @@ toybox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b 
 toybox.com agent -r in -w out        # a pair of files: read in, write out
 ```
 
+### Vanished Peers
+
+An operator can vanish without closing the session: a pulled cable, a killed `ssh`, or on Windows any `ssh` session over `relay`, since Windows' OpenSSH ends its ProxyCommand with `TerminateProcess()` before `relay` has passed on the goodbye. So the agent asks a quiet client for a reply every `-K SECONDS` (default 30, the build-time constant `AGENT_KEEPALIVE`; `0` turns it off) and ends the session after 3 go unanswered. Over a serial line or file pair the link layer's `timeout` (below) also ends it once a request has gone unacknowledged that long. With the defaults the agent is gone at most 90 s after it last heard from the operator: the keepalive goes out within 30 s, and both the link's 60 s timeout and Dropbear's 3 × 30 s end it 90 s after that last packet.
+
+The link layer only times out while it has something waiting to be acknowledged, so on the operator's side give `ssh` `-o ServerAliveInterval=30`; an idle `ssh` then sends requests too, and `relay` ends when the agent has vanished.
+
 ### Serial Lines and File Pairs
 
 A serial line may drop or corrupt bytes, and a file pair carries fixed-size slots, so over these the session runs through a link layer: [KCP](https://github.com/skywind3000/kcp) retransmits what is lost, and every packet carries a CRC32. On a serial line each packet is [COBS](https://github.com/cmcqueen/cobs-c)-encoded and ends with a zero byte, so the receiver finds the next packet after noise. `-o KEY=VALUE`, repeatable, tunes it on both the agent and `relay`:
@@ -69,8 +75,9 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `slots` | 64 | File pair: slots in each file |
 | `slot-size` | 4096 | File pair: bytes in each slot, at least `mtu` plus 17 |
 | `poll` | 10 | File pair: ms between reads |
+| `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 
-The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE` and `LINKLAYER_POLL`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
+The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE`, `LINKLAYER_POLL` and `LINKLAYER_TIMEOUT`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
 
 Each file of a pair holds a header and a ring of slots, and is created at its full size if missing; an existing file large enough is used as it is, so it can be preallocated on storage both sides reach. Each side reads the other's file only once that side has seen its own, so files left by an earlier run are never taken for a new one. The host's cache is not bypassed yet, so a file pair works between programs on one machine, but not yet across storage another device writes.
 
