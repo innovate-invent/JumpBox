@@ -28,11 +28,11 @@ config AGENT
 
     Serial and file pairs carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
-    (ms, 10), and for file pairs slots (64), slot-size (bytes, 4096) and poll
     (ms, 10), timeout (s, 60: end the session when the other side has not
-    answered for that long; 0 is never), and for file pairs slots (64),
-    slot-size (bytes, 4096) and poll (ms, 10). Both sides must use the same
-    slots and slot-size.
+    answered for that long; 0 is never), poll (ms, 10: how often file pairs
+    and Windows COM ports are read), and for file pairs slots (64) and
+    slot-size (bytes, 4096). Both sides must use the same slots and
+    slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,

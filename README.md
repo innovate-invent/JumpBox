@@ -54,6 +54,7 @@ toybox.com agent -l 0.0.0.0:2222     # listen on every address
 toybox.com agent -c support.example:2222   # connect out to the operator
 toybox.com agent                     # standard input and output
 toybox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b BAUD
+toybox.com agent -t COM3             # a serial line on Windows
 toybox.com agent -r in -w out        # a pair of files: read in, write out
 ```
 
@@ -65,7 +66,7 @@ The link layer only times out while it has something waiting to be acknowledged,
 
 ### Serial Lines and File Pairs
 
-A serial line may drop or corrupt bytes, and a file pair carries fixed-size slots, so over these the session runs through a link layer: [KCP](https://github.com/skywind3000/kcp) retransmits what is lost, and every packet carries a CRC32. On a serial line each packet is [COBS](https://github.com/cmcqueen/cobs-c)-encoded and ends with a zero byte, so the receiver finds the next packet after noise. `-o KEY=VALUE`, repeatable, tunes it on both the agent and `relay`:
+A serial line may drop or corrupt bytes, and a file pair carries fixed-size slots, so over these the session runs through a link layer: [KCP](https://github.com/skywind3000/kcp) retransmits what is lost, and every packet carries a CRC32. On a serial line each packet is [COBS](https://github.com/cmcqueen/cobs-c)-encoded and ends with a zero byte, so the receiver finds the next packet after noise. Lines run raw at 8N1 with no flow control; on Windows a COM port is read every `poll` ms, and a speed its driver can't do is refused. `-o KEY=VALUE`, repeatable, tunes it on both the agent and `relay`:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -74,7 +75,7 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `interval` | 10 | KCP's update interval, ms |
 | `slots` | 64 | File pair: slots in each file |
 | `slot-size` | 4096 | File pair: bytes in each slot, at least `mtu` plus 17 |
-| `poll` | 10 | File pair: ms between reads |
+| `poll` | 10 | File pair and Windows COM port: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 
 The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE`, `LINKLAYER_POLL` and `LINKLAYER_TIMEOUT`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.

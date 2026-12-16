@@ -55,7 +55,7 @@ void relay_channel_open(struct channel *ch, struct linklayer_options *o,
   for (; opts; opts = opts->next)
     if (linklayer_options_set(o, opts->arg)) error_exit("bad -o '%s'", opts->arg);
   if (tty) {
-    if (channel_serial_open(ch, tty, baud ? baud : CHANNEL_SERIAL_BAUD))
+    if (channel_serial_open(ch, tty, baud ? baud : CHANNEL_SERIAL_BAUD, o->poll))
       perror_exit("%s", tty);
   } else if (!read_file || !write_file) error_exit("-r and -w go together");
   else if (channel_files_open(ch, read_file, write_file, o->slots,

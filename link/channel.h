@@ -44,8 +44,9 @@ struct channel {
 };
 
 // Open a serial device in raw mode at baud bit/s: /dev/ttyACM0,
-// /dev/cu.usbmodem1 or COM3, say. Returns 0, or -1 with errno set.
-int channel_serial_open(struct channel *ch, const char *path, int baud);
+// /dev/cu.usbmodem1 or COM3, say. A Windows COM port is read every poll ms.
+// Returns 0, or -1 with errno set.
+int channel_serial_open(struct channel *ch, const char *path, int baud, int poll);
 
 // Open a file pair: read_path is written by the other side, and write_path,
 // created when missing, by this one. Each holds a header and a ring of slots
