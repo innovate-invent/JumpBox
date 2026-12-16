@@ -1,9 +1,20 @@
-# Runs in the test container: serve SSH sessions with the agent over each
-# channel and check them with OpenSSH's client. Expects the APE in /out, built
-# with DROPBEAR=1.
-cd "$(mktemp -d)"
-cp /out/toybox.com toybox; T=$PWD/toybox
-t(){ r=$(eval "$2" 2>&1); [ "$r" = "$3" ] && echo "ok $1" || echo "FAIL $1: got [$r] want [$3]"; }
+# Serve SSH sessions with the agent over each channel and check them with
+# OpenSSH's client, on Linux (the test container) or macOS.
+# Usage: ssh.sh [APE [LAUNCHER...]]. APE defaults to /out/toybox.com, built
+# with DROPBEAR=1; LAUNCHER, such as `qemu-aarch64 ape-aarch64.elf`, runs it.
+ape=$(cd "$(dirname "${1:-/out/toybox.com}")" && pwd)/$(basename "${1:-/out/toybox.com}")
+shift
+# The launcher is named by full path: some checks clear PATH before it runs.
+launch=; [ $# -gt 0 ] && { launch="$(command -v "$1") ${*:2} "; }
+# The agent reports its directory with symbolic links resolved (macOS's
+# temporary directories are under one), so work under the resolved path.
+cd "$(mktemp -d)" && cd "$(pwd -P)"
+cp "$ape" toybox; T="$launch$PWD/toybox"
+echo "machine: $($T uname -sm)"
+failures=0
+t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; failures=$((failures + 1)); fi; }
+# macOS has shasum but, before macOS 15, no sha256sum.
+sum(){ if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi | cut -c1-64; }
 # Each listening test gets its own port.
 PORT=2300
 
@@ -19,8 +30,13 @@ head -c 3000000 /dev/urandom > big
 listen(){
   PORT=$((PORT+1))
   "$@" -l 127.0.0.1:$PORT 2>>agent.log &
+  # Without connecting: the agent serves one connection and exits.
   local hex=$(printf '%04X' $PORT)
-  for i in $(seq 50); do grep -q ":$hex 00000000:0000 0A" /proc/net/tcp && break; sleep 0.1; done
+  for i in $(seq 50); do
+    if [ -e /proc/net/tcp ]; then grep -q ":$hex 00000000:0000 0A" /proc/net/tcp && break
+    else lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null && break; fi
+    sleep 0.1
+  done
 }
 
 listen $T agent -k keys
@@ -28,15 +44,15 @@ t tcp-command "$S -p $PORT $USER@127.0.0.1 echo hi" hi
 listen $T agent -k keys
 t tcp-exit-status "$S -p $PORT $USER@127.0.0.1 exit 7; echo \$?" 7
 listen $T agent -k keys
-t tcp-input "$S -p $PORT $USER@127.0.0.1 sha256sum < big | cut -c1-64" "$(sha256sum big | cut -c1-64)"
+t tcp-input "$S -p $PORT $USER@127.0.0.1 toybox sha256sum < big | cut -c1-64" "$(sum big)"
 listen $T agent -k keys
 t tcp-wrong-key "ssh -i other $O -p $PORT $USER@127.0.0.1 echo hi >/dev/null 2>&1; echo \$?" 255
 wait
 
 P="-o ProxyCommand='$T agent -k keys 2>>agent.log'"
 t stdio-command "$S $P $USER@stdio echo hi" hi
-t stdio-input "$S $P $USER@stdio sha256sum < big | cut -c1-64" "$(sha256sum big | cut -c1-64)"
-t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | wc -l" 0
+t stdio-input "$S $P $USER@stdio toybox sha256sum < big | cut -c1-64" "$(sum big)"
+t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c ." 0
 
 # Dialling out: the operator listens, and the agent connects to it.
 PORT=$((PORT+1))
@@ -47,9 +63,9 @@ wait
 # The key stored inside the file is the default.
 # toybox picks the command from the file's name, which may start with "toybox"
 # and end in .com; zip would add .zip to a name without an extension.
-cp $T toybox-keyed.com; mkdir -p z/jumpbox; cp key.pub z/jumpbox/authorized_keys
+cp toybox toybox-keyed.com; mkdir -p z/jumpbox; cp key.pub z/jumpbox/authorized_keys
 (cd z && zip -qr ../toybox-keyed.com jumpbox)
-t embedded-key "$S -o ProxyCommand='$PWD/toybox-keyed.com agent 2>>agent.log' $USER@zip echo hi" hi
+t embedded-key "$S -o ProxyCommand='$launch$PWD/toybox-keyed.com agent 2>>agent.log' $USER@zip echo hi" hi
 
 # The host key is new for each run and never written to disk.
 hk(){
@@ -80,3 +96,5 @@ t scp-quoted-path "$C big \"$USER@scp:'$PWD/a b'\" && cmp big 'a b' && echo same
 
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255
 echo "--- agent log"; tail -5 agent.log
+echo "$failures failed"
+[ "$failures" = 0 ]

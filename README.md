@@ -2,7 +2,7 @@
 
 ## Overview
 
-JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. Its `agent` command serves an SSH session with an embedded [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html), so an operator can use the toolbox remotely. The agent works on Linux; other systems are untested.
+JumpBox is a portable toolbox for working on a computer in unknown condition. It builds [toybox](https://landley.net/toybox/) with [Cosmopolitan](https://github.com/jart/cosmopolitan) as one Actually Portable Executable for x86-64 and aarch64. Its `agent` command serves an SSH session with an embedded [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html), so an operator can use the toolbox remotely. The agent has been tested on Linux (x86-64, and aarch64 under qemu) and Windows Server 2025.
 
 ## Building
 
@@ -86,7 +86,8 @@ The file's name must start with `toybox` (or name a command), since that is how 
 - `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
-- `make test-aarch64`: a few commands under qemu.
+- `make test-aarch64`: a few commands, and the SSH session checks, under qemu.
+- `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
 - The Systems workflow runs the Windows and macOS checks on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints
