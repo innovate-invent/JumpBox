@@ -60,8 +60,9 @@ t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c 
 # the terminal, with CR LF line ends, and an interactive shell echoes its
 # input, so checks look for what only the shell's output holds.
 nocr(){ tr -d '\r'; }
-# The terminal's name differs by system (/dev/pts/0, /dev/ttys001).
-t term-command "TERM=xterm-256color $S -tt $P $USER@term 'tty | grep -c ^/dev/; echo \$TERM' </dev/null | nocr" "$(printf '1\nxterm-256color')"
+# The terminal's name differs by system (/dev/pts/0, /dev/ttys001); toybox's
+# tty checks Cosmopolitan's ttyname() gives it, not /dev/tty.
+t term-command "TERM=xterm-256color $S -tt $P $USER@term 'toybox tty | grep -c \"^/dev/.*[0-9]\\\$\"; echo \$TERM' </dev/null | nocr" "$(printf '1\nxterm-256color')"
 # Input that ends before the command has written anything leaves its
 # output to come through the terminal.
 t term-input-ends "$S -tt $P $USER@term 'sleep 1; echo late' </dev/null | nocr" late
