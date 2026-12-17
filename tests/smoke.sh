@@ -56,3 +56,6 @@ t run-multiplexer-c "$T -c 'echo hi'" hi
 t run-interpreter "printf 'echo \$((6*7))\\nexit 4\\n' | $T run; echo \$?" "42
 4"
 t run-multiplexer-login "ln -s $T ./-toybox && echo 'echo hi' | ./-toybox" hi
+# pty is for Windows' pseudoconsole; elsewhere it refuses.
+t pty-refused "$T pty true 2>&1 | grep -c pseudoconsole; $T pty true 2>/dev/null; echo \$?" "1
+1"

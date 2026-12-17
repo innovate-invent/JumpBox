@@ -1,0 +1,293 @@
+Give terminal sessions their terminal through a program
+
+With DROPBEAR_SVR_TERMINAL_PROGRAM, "-Y program" gives sessions that ask
+for a terminal one through that program instead of a pseudoterminal of the
+server's own, for systems whose terminals can't be opened as a device,
+such as Windows' pseudoconsole, which is given to a process as it is
+created.
+
+The terminal request then only keeps the window size; terminal modes are
+left to the program. The session runs, without a pty,
+
+	program -s COLSxROWS -r 3 SHELL [-c CMD]
+
+with argv[0] "pty", naming its function for a program serving several,
+and the read end of a pipe as its descriptor 3, on which each later window
+size change arrives as a "COLS ROWS" line.
+
+diff --git a/src/chansession.h b/src/chansession.h
+index 306af94..cc5f920 100644
+--- a/src/chansession.h
++++ b/src/chansession.h
+@@ -51,6 +51,15 @@ struct ChanSess {
+ 	char * tty;
+ 	char * term;
+ 
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	/* with a terminal program: the window size until it runs, the write end
++	   of the pipe that then carries changes to it, and the read end it
++	   takes as descriptor 3 */
++	unsigned int term_cols, term_rows;
++	int termsize_fd;
++	int termsize_child_fd;
++#endif
++
+ 	/* exit details */
+ 	struct exitinfo exit;
+ 
+diff --git a/src/default_options.h b/src/default_options.h
+index ef455bf..018aa4c 100644
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -310,6 +310,11 @@ group1 in Dropbear server too */
+    systems that have none. */
+ #define DROPBEAR_SVR_INTERNAL_SCP 0
+ 
++/* Set this to 1 for a "-Y program" option, which gives sessions that ask for
++   a terminal one through that program instead of a pseudoterminal of the
++   server's own, for systems whose terminals can't be opened as a device. */
++#define DROPBEAR_SVR_TERMINAL_PROGRAM 0
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/runopts.h b/src/runopts.h
+index 3bcad66..b9c1bc8 100644
+--- a/src/runopts.h
++++ b/src/runopts.h
+@@ -135,6 +135,10 @@ typedef struct svr_runopts {
+ 	char *shell;
+ #endif
+ 
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	char *terminal_program;
++#endif
++
+ } svr_runopts;
+ 
+ extern svr_runopts svr_opts;
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+index 41d7200..8618b5b 100644
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -46,7 +46,12 @@ static int sessionpty(struct ChanSess * chansess);
+ static int sessionsignal(const struct ChanSess *chansess);
+ static int noptycommand(struct Channel *channel, struct ChanSess *chansess);
+ static int ptycommand(struct Channel *channel, struct ChanSess *chansess);
+-static int sessionwinchange(const struct ChanSess *chansess);
++static int sessionwinchange(struct ChanSess *chansess);
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++static int terminalcommand(struct Channel *channel, struct ChanSess *chansess);
++static void run_terminal_program(const struct ChanSess *chansess,
++		char *usershell);
++#endif
+ static void execchild(const void *user_data_chansess);
+ #if DROPBEAR_SVR_INTERNAL_SCP && defined(DBMULTI_scp)
+ static void run_internal_scp(const char *cmd);
+@@ -257,6 +262,12 @@ static int newchansess(struct Channel *channel) {
+ 	chansess->slave = -1;
+ 	chansess->tty = NULL;
+ 	chansess->term = NULL;
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	chansess->term_cols = 80;
++	chansess->term_rows = 24;
++	chansess->termsize_fd = -1;
++	chansess->termsize_child_fd = -1;
++#endif
+ 
+ 	chansess->exit.exitpid = -1;
+ 
+@@ -331,6 +342,11 @@ static void cleanupchansess(const struct Channel *channel) {
+ 	m_free(chansess->cmd);
+ 	m_free(chansess->term);
+ 	m_free(chansess->original_command);
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	if (chansess->termsize_fd >= 0) {
++		m_close(chansess->termsize_fd);
++	}
++#endif
+ 
+ 	if (chansess->tty) {
+ 		/* write the utmp/wtmp login record */
+@@ -484,10 +500,35 @@ static int sessionsignal(const struct ChanSess *chansess) {
+ 
+ /* Let the process know that the window size has changed, as notified from the
+  * client. Returns DROPBEAR_SUCCESS or DROPBEAR_FAILURE */
+-static int sessionwinchange(const struct ChanSess *chansess) {
++static int sessionwinchange(struct ChanSess *chansess) {
+ 
+ 	int termc, termr, termw, termh;
+ 
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	if (svr_opts.terminal_program && chansess->term) {
++		char line[32];
++		int len;
++
++		termc = buf_getint(ses.payload);
++		termr = buf_getint(ses.payload);
++		if (termc <= 0 || termr <= 0) {
++			return DROPBEAR_SUCCESS;
++		}
++		chansess->term_cols = termc;
++		chansess->term_rows = termr;
++		/* once the program runs, it reads changes as lines; one that
++		   doesn't fit in the pipe now is left out, as a later one
++		   supersedes it */
++		if (chansess->termsize_fd >= 0) {
++			len = snprintf(line, sizeof(line), "%d %d\n", termc, termr);
++			if (write(chansess->termsize_fd, line, len) < 0) {
++				TRACE(("terminal size not written: %s", strerror(errno)))
++			}
++		}
++		return DROPBEAR_SUCCESS;
++	}
++#endif
++
+ 	if (chansess->master < 0) {
+ 		/* haven't got a pty yet */
+ 		return DROPBEAR_FAILURE;
+@@ -618,6 +659,16 @@ static int sessionpty(struct ChanSess * chansess) {
+ 		return DROPBEAR_FAILURE;
+ 	}
+ 
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	/* the program gives the terminal when the session starts; until then
++	   only the window size is kept. Terminal modes are left to it. */
++	if (svr_opts.terminal_program) {
++		sessionwinchange(chansess);
++		TRACE(("leave sessionpty: terminal program"))
++		return DROPBEAR_SUCCESS;
++	}
++#endif
++
+ 	/* allocate the pty */
+ 	if (chansess->master != -1) {
+ 		dropbear_exit("Multiple pty requests");
+@@ -759,7 +810,13 @@ static int sessioncommand(struct Channel *channel, struct ChanSess *chansess,
+ 			channel->prio = DROPBEAR_PRIO_NORMAL;
+ 			update_channel_prio();
+ 		}
+-	} else {
++	} else
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	if (svr_opts.terminal_program) {
++		ret = terminalcommand(channel, chansess);
++	} else
++#endif
++	{
+ 		/* want pty */
+ 		ret = ptycommand(channel, chansess);
+ 	}
+@@ -818,6 +875,64 @@ static int noptycommand(struct Channel *channel, struct ChanSess *chansess) {
+ 	return DROPBEAR_SUCCESS;
+ }
+ 
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++/* Execute a command or shell through the terminal program, as without a pty
++ * but with a pipe for window size changes, which the program reads as its
++ * descriptor 3.
++ * Returns DROPBEAR_SUCCESS or DROPBEAR_FAILURE */
++static int terminalcommand(struct Channel *channel, struct ChanSess *chansess) {
++	int sizefds[2];
++	int ret;
++
++	if (pipe(sizefds) != 0) {
++		return DROPBEAR_FAILURE;
++	}
++	chansess->termsize_child_fd = sizefds[0];
++	/* the child closes every descriptor up to maxfd but its own */
++	ses.maxfd = MAX(ses.maxfd, MAX(sizefds[0], sizefds[1]));
++	ret = noptycommand(channel, chansess);
++	m_close(sizefds[0]);
++	chansess->termsize_child_fd = -1;
++	if (ret == DROPBEAR_FAILURE) {
++		m_close(sizefds[1]);
++		return ret;
++	}
++	setnonblocking(sizefds[1]);
++	chansess->termsize_fd = sizefds[1];
++	return DROPBEAR_SUCCESS;
++}
++
++/* Run the terminal program in the child, as
++ * "pty -s COLSxROWS -r 3 SHELL [-c CMD]", argv[0] naming its function for a
++ * program serving several, with the size pipe as descriptor 3. Doesn't
++ * return. */
++static void run_terminal_program(const struct ChanSess *chansess,
++		char *usershell) {
++	char size[32];
++	char *argv[] = {"pty", "-s", size, "-r", "3", usershell,
++		chansess->cmd ? "-c" : NULL, chansess->cmd, NULL};
++	unsigned int i;
++
++	snprintf(size, sizeof(size), "%ux%u", chansess->term_cols,
++			chansess->term_rows);
++	if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) {
++		dropbear_exit("signal() error");
++	}
++	if (chansess->termsize_child_fd != 3) {
++		if (dup2(chansess->termsize_child_fd, 3) < 0) {
++			dropbear_exit("Child dup2() failure");
++		}
++	}
++	/* close file descriptors except stdin/stdout/stderr and the size pipe,
++	   as run_command() does */
++	for (i = 4; i <= ses.maxfd; i++) {
++		m_close(i);
++	}
++	execv(svr_opts.terminal_program, argv);
++	dropbear_exit("Child failed");
++}
++#endif
++
+ /* Execute a command or shell within a pty environment, and set up
+  * redirection as appropriate.
+  * Returns DROPBEAR_SUCCESS or DROPBEAR_FAILURE */
+@@ -1089,6 +1204,11 @@ static void execchild(const void *user_data) {
+ #endif
+ 
+ 	usershell = m_strdup(get_user_shell());
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	if (chansess->termsize_child_fd >= 0) {
++		run_terminal_program(chansess, usershell);
++	}
++#endif
+ 	run_shell_command(chansess->cmd, ses.maxfd, usershell);
+ 
+ 	/* only reached on error */
+diff --git a/src/svr-runopts.c b/src/svr-runopts.c
+index 1b33076..e3f0bfb 100644
+--- a/src/svr-runopts.c
++++ b/src/svr-runopts.c
+@@ -100,6 +100,9 @@ static void printhelp(const char * progname) {
+ 					"-c command	Force executed command\n"
+ #if DROPBEAR_SVR_SHELL_OPTION
+ 					"-S shell	Run sessions with shell instead of the login shell\n"
++#endif
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++					"-Y program	Give terminal sessions their terminal through program\n"
+ #endif
+ 					"-p [address:]port\n"
+ 					"		Listen on specified tcp port (and optionally address),\n"
+@@ -188,6 +191,9 @@ void svr_getopts(int argc, char ** argv) {
+ 	svr_opts.pass_on_env = 0;
+ #if DROPBEAR_SVR_SHELL_OPTION
+ 	svr_opts.shell = NULL;
++#endif
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++	svr_opts.terminal_program = NULL;
+ #endif
+ 	svr_opts.reexec_childpipe = -1;
+ 
+@@ -257,6 +263,11 @@ void svr_getopts(int argc, char ** argv) {
+ 					next = &svr_opts.shell;
+ 					break;
+ #endif
++#if DROPBEAR_SVR_TERMINAL_PROGRAM
++				case 'Y':
++					next = &svr_opts.terminal_program;
++					break;
++#endif
+ 
+ #if DROPBEAR_SVR_LOCALANYFWD
+ 				case 'j':

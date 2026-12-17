@@ -223,6 +223,22 @@ Set-Content -Path $loginScript -Value "echo login-ok`r`nexit 4`r`n" -NoNewline
 $out = Agent-Ssh $fallback $me '' $loginScript
 Check 'fallback-login' (($out -split "`r?`n") -contains 'login-ok') 'True'
 Check 'fallback-login-exit-status' $script:status 4
+# Terminal sessions (ssh -tt): the agent's pty command runs the shell in a
+# pseudoconsole, whose output carries the console's escape sequences.
+$esc = [char]27; $bel = [char]7
+function Plain-Lines($text) {
+  ("$text" -replace "$esc\[[0-9;?]*[A-Za-z]|$esc\][^$bel]*$bel", '') -split "`r?`n" | ForEach-Object { $_.Trim() }
+}
+function Term-Ssh($options, $command) {
+  Agent $options "ssh.exe -tt -p PORT $client $me@127.0.0.1 $command < NUL"
+}
+$out = Term-Ssh '' '"[Console]::IsOutputRedirected; exit 7"'
+Check 'term-console' ((Plain-Lines $out) -contains 'False') 'True'
+Check 'term-exit-status' $script:status 7
+$out = Term-Ssh $fallback '"echo term-fallback & exit 6"'
+Check 'term-fallback' ((Plain-Lines $out) -contains 'term-fallback') 'True'
+Check 'term-fallback-exit-status' $script:status 6
+Check 'term-exits' $script:agentExited 'True'
 # scp -O runs the agent's own scp, which takes Cosmopolitan's paths.
 function Unix-Path($path) { '/' + $path.Substring(0,1) + ($path.Substring(2) -replace '\\','/') }
 $scp = "scp.exe -O -q -P PORT $client"

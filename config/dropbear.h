@@ -43,3 +43,7 @@
 #define DROPBEAR_SVR_PASS_ON_PATH 1
 #define DROPBEAR_SVR_SHELL_OPTION 1
 #define DROPBEAR_SVR_INTERNAL_SCP 1
+
+/* On Windows the agent gives terminal sessions their terminal through its
+ * own pty command, with "-Y" */
+#define DROPBEAR_SVR_TERMINAL_PROGRAM 1

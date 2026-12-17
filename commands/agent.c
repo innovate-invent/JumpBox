@@ -39,6 +39,9 @@ config AGENT
     	or this program, whose "-c" runs a command line with %ComSpec%)
     -K	Ask a quiet client for a reply every SECONDS, ending the session after
     	3 go unanswered (default 30, 0 is never)
+
+    On Windows, sessions that ask for a terminal get one through this
+    program's pty command.
 */
 
 #define FOR_agent
@@ -133,15 +136,27 @@ static char *split_port(char *spec, char **addr)
 // that includes PATH.
 static void serve(int fd)
 {
-  char keepalive[24], *argv[] = {"dropbear", "-i", "-R", "-E", "-e",
-    "-D", TT.k, "-K", keepalive, TT.s ? "-S" : 0, TT.s, 0};
+  char keepalive[24], *argv[16] = {"dropbear", "-i", "-R", "-E", "-e",
+    "-D", TT.k, "-K", keepalive};
+  int argc = 9;
 
   sprintf(keepalive, "%ld", FLAG(K) ? TT.K : AGENT_KEEPALIVE);
+  if (TT.s) {
+    argv[argc++] = "-S";
+    argv[argc++] = TT.s;
+  }
+  // Windows' pseudoconsole can't be opened as a device, so this program's
+  // pty command, where built, gives terminal sessions theirs.
+  if (IsWindows() && CFG_PTY) {
+    argv[argc++] = "-Y";
+    argv[argc++] = GetProgramExecutableName();
+  }
+  argv[argc] = 0;
   if (fd) {
     dup2(fd, 0);
     close(fd);
   }
-  dropbear_main(TT.s ? ARRAY_LEN(argv)-1 : ARRAY_LEN(argv)-3, argv, 0);
+  dropbear_main(argc, argv, 0);
   xexit();
 }
 
