@@ -249,5 +249,11 @@ Check 'run-c-drive-path' (Timed 30 $T "run -c `"$work\toybox.exe echo hi`"") 'hi
 $null = Timed 30 $T 'run -c "exit 5"'
 Check 'run-c-exit-status' $script:status 5
 Check 'run-program' (Timed 30 $T 'run cmd.exe /c echo direct') 'direct'
+# Starting the APE with standard input redirected from a file leaves the
+# file's shared position where it was, for the next reader (fstat() reads
+# its first bytes to tell an executable).
+$redir = Fresh 'redir.txt'
+Set-Content -Path $redir -Value "first-line`r`nsecond`r`n" -NoNewline
+Check 'redirected-input-position' (cmd.exe /c "(`"$T`" true & findstr first) < `"$redir`"") 'first-line'
 "$script:failures failed"
 exit [int]($script:failures -gt 0)
