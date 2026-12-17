@@ -46,7 +46,7 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 
 `toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
 
-A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell; on Windows, which has none, in PowerShell, or where PowerShell is missing in `%ComSpec%` (`cmd.exe`) through `run -c` (see "Running Programs"). `-s SHELL` chooses another shell, which is run as `SHELL -c COMMAND`, so `cmd.exe` itself can't be given.
+`ssh machine` with no command starts an interactive login shell on a terminal; `ssh -T machine` starts the same shell without one, reading commands from standard input. Terminals work on Linux and macOS; on Windows only commands run so far, without a terminal. A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell; on Windows, which has none, in PowerShell, or where PowerShell is missing in `%ComSpec%` (`cmd.exe`) through `run -c` (see "Running Programs"). `-s SHELL` chooses another shell, which is run as `SHELL -c COMMAND`, so `cmd.exe` itself can't be given.
 
 ```
 toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection

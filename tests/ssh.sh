@@ -55,6 +55,18 @@ t stdio-command "$S $P $USER@stdio echo hi" hi
 t stdio-input "$S $P $USER@stdio toybox sha256sum < big | cut -c1-64" "$(sum big)"
 t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c ." 0
 
+# Terminals: -tt asks for one with no terminal here. Output comes through
+# the terminal, with CR LF line ends, and an interactive shell echoes its
+# input, so checks look for what only the shell's output holds.
+nocr(){ tr -d '\r'; }
+# The terminal's name differs by system (/dev/pts/0, /dev/ttys001). Input
+# stays open while the command runs: Dropbear closes a terminal at the end
+# of its input, before a command started at once has taken it.
+t term-command "sleep 3 | TERM=xterm-256color $S -tt $P $USER@term 'tty | grep -c ^/dev/; echo \$TERM' | nocr" "$(printf '1\nxterm-256color')"
+# The prompt comes before the output, on its line.
+t term-shell "printf 'echo shell-\$((6*7))\\nexit 3\\n' | $S -tt $P $USER@term | nocr | grep -c 'shell-42'; echo \${PIPESTATUS[1]}" "$(printf '1\n3')"
+t term-agent-exits "pgrep -f 'agent -k keys' | grep -c ." 0
+
 # Dialling out: the operator listens, and the agent connects to it.
 PORT=$((PORT+1))
 # The agent tries until the operator's side is listening.

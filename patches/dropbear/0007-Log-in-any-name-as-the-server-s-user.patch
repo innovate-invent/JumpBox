@@ -3,7 +3,9 @@ Log in any name as the server's user
 With DROPBEAR_SVR_ANY_LOGIN_NAME, the account is looked up by the
 server's effective user ID instead of the name the client gives, so a
 single-user server accepts a client that doesn't know its user's name. A
-name that differs is logged.
+name that differs is logged. Login records of terminal sessions name the
+account too: login_init_entry() looks the name up with getpwnam() and
+exits when it names no account, even with every record type disabled.
 
 diff --git a/src/default_options.h b/src/default_options.h
 --- a/src/default_options.h
@@ -46,3 +48,21 @@ diff --git a/src/svr-auth.c b/src/svr-auth.c
  		ses.authstate.username = m_strdup(username);
  	} else {
  		/* check username hasn't changed */
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -281,8 +281,14 @@ static int newchansess(struct Channel *channel) {
+ static struct logininfo* 
+ chansess_login_alloc(const struct ChanSess *chansess) {
+ 	struct logininfo * li;
++#if DROPBEAR_SVR_ANY_LOGIN_NAME
++	/* the account's own name: the client's may name no account */
++	li = login_alloc_entry(chansess->pid, ses.authstate.pw_name,
++			svr_ses.remotehost, chansess->tty);
++#else
+ 	li = login_alloc_entry(chansess->pid, ses.authstate.username,
+ 			svr_ses.remotehost, chansess->tty);
++#endif
+ 	return li;
+ }
+ 
