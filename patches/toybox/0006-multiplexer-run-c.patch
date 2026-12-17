@@ -1,9 +1,11 @@
 Run "run -c LINE" for the multiplexer's -c, the form a program such as an SSH
-server runs its shell in, so the binary can serve as a shell.
+server runs its shell in, and "run" for a name starting with "-" and no
+arguments, the form it runs a login shell in, so the binary can serve as a
+shell.
 
 --- a/main.c
 +++ b/main.c
-@@ -307,6 +307,14 @@
+@@ -307,6 +307,23 @@ void toybox_main(void)
    char *toy_paths[] = {"usr/", "bin/", "sbin/", 0}, *s = toys.argv[1];
    int i, j, len = 0;
    unsigned width = 80;
@@ -14,6 +16,15 @@ server runs its shell in, so the binary can serve as a shell.
 +  if (s && !strcmp(s, "-c") && (tl = toy_find("run"))) {
 +    toys.argv[0] = "run";
 +    toy_exec_which(tl, toys.argv);
++  }
++  // A name starting with "-" and no arguments is how a login shell is
++  // started (an SSH server's session with no command), and runs "run",
++  // which starts the system's command interpreter. Only the first pass, run
++  // by main() before any command is chosen, sees this binary's own name.
++  if (!toys.which && s && *getbasename(s)=='-' && !toys.argv[2]
++      && (tl = toy_find("run"))) {
++    toys.argv[1] = "run";
++    toy_exec_which(tl, toys.argv+1);
 +  }
  
    // fast path: try to exec immediately.

@@ -216,6 +216,13 @@ Check 'fallback-exit-status' $script:status 9
 Check 'fallback-drive-path' (Agent-Ssh $fallback $me "$work\toybox.exe echo hi") 'hi'
 Check 'fallback-input' (Agent-Ssh $fallback $me "$work\toybox.exe sha256sum" $big) $sum
 Check 'fallback-exits' $script:agentExited 'True'
+# With no command, the fallback starts as a login shell and runs cmd.exe,
+# here reading a script; cmd.exe echoes each command after its prompt.
+$loginScript = Fresh 'login.cmd'
+Set-Content -Path $loginScript -Value "echo login-ok`r`nexit 4`r`n" -NoNewline
+$out = Agent-Ssh $fallback $me '' $loginScript
+Check 'fallback-login' (($out -split "`r?`n") -contains 'login-ok') 'True'
+Check 'fallback-login-exit-status' $script:status 4
 # scp -O runs the agent's own scp, which takes Cosmopolitan's paths.
 function Unix-Path($path) { '/' + $path.Substring(0,1) + ($path.Substring(2) -replace '\\','/') }
 $scp = "scp.exe -O -q -P PORT $client"

@@ -89,9 +89,10 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 ```
 toybox.com run -c 'LINE'          # LINE with /bin/sh -c, or on Windows %ComSpec% /d /s /c
 toybox.com run PROGRAM ARG...     # PROGRAM directly, searched for in PATH
+toybox.com run                    # the interpreter, reading commands: /bin/sh, or %ComSpec% /d
 ```
 
-On Windows, `-c` hands LINE to `cmd.exe` unchanged, quotes included. The binary run as `toybox.com -c LINE` does the same as `run -c LINE`, so it can be given wherever a shell is expected.
+On Windows, `-c` hands LINE to `cmd.exe` unchanged, quotes included. The binary run as `toybox.com -c LINE` does the same as `run -c LINE`, and run as a login shell (a name starting with `-` and no arguments) does the same as `run`, so it can be given wherever a shell is expected. On Linux and macOS an APE started by `execve()` restarts itself through its shell script header by its path, so a login shell's name doesn't reach it there; the session shell on those systems is the user's own.
 
 ### Authorised Keys
 

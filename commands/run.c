@@ -10,16 +10,19 @@ config RUN
   bool "run"
   default y
   help
-    usage: run -c LINE | run PROGRAM [ARG...]
+    usage: run [-c LINE | PROGRAM [ARG...]]
 
     Run a program directly, or a command line with the system's command
-    interpreter, wait for it and exit with its exit status.
+    interpreter, wait for it and exit with its exit status. With neither,
+    start the interpreter to read commands from standard input: /bin/sh, or
+    on Windows %ComSpec% /d.
 
     -c	Run LINE with /bin/sh -c, or on Windows with %ComSpec% /d /s /c,
     	which gets LINE unchanged
 
-    The binary run as "toybox -c LINE" runs "run -c LINE", so it can serve
-    as a shell.
+    The binary run as "toybox -c LINE" runs "run -c LINE", and run by a name
+    starting with "-" and no arguments, as a login shell is, runs "run", so
+    it can serve as a shell.
 */
 
 #define FOR_run
@@ -80,16 +83,14 @@ static char *windows_original_arg(char *arg)
   return s ? s : arg;
 }
 
-// Run LINE with %ComSpec% on Windows and return its exit status. The command
-// line is built here, not by execve(), whose C runtime quoting (an embedded "
-// becomes """, mkntcmdline() in Cosmopolitan's libc/calls/mkntcmdline.c)
-// cmd.exe doesn't read. With /s, cmd.exe removes only the first and last
-// quote, so LINE between them reaches it unchanged; /d skips its AutoRun
-// commands. The child gets this process's standard handles as Windows gave
-// them at start: Cosmopolitan doesn't update them when descriptors 0 to 2
-// are replaced (dup2()), so a caller that redirects them in-process isn't
-// seen.
-static int run_command_line_windows(char *line)
+// Run %ComSpec% on Windows with ARGS after its name and return its exit
+// status. The command line is built here, not by execve(), whose C runtime
+// quoting (an embedded " becomes """, mkntcmdline() in Cosmopolitan's
+// libc/calls/mkntcmdline.c) cmd.exe doesn't read. The child gets this
+// process's standard handles as Windows gave them at start: Cosmopolitan
+// doesn't update them when descriptors 0 to 2 are replaced (dup2()), so a
+// caller that redirects them in-process isn't seen.
+static int run_comspec_windows(char *args)
 {
   char16_t comspec16[PATH_MAX], *cmdline16;
   char comspec[PATH_MAX*3], *cmdline;
@@ -104,7 +105,7 @@ static int run_command_line_windows(char *line)
   if (n && n < ARRAY_LEN(comspec16)) tprecode16to8(comspec, sizeof(comspec),
     comspec16);
   else strcpy(comspec, "cmd.exe");
-  cmdline = xmprintf("\"%s\" /d /s /c \"%s\"", comspec, line);
+  cmdline = xmprintf("\"%s\" %s", comspec, args);
   // A UTF-16 string has no more units than its UTF-8 form has bytes.
   len = strlen(cmdline)+1;
   cmdline16 = xmalloc(len*sizeof(*cmdline16));
@@ -133,9 +134,26 @@ static int run_command_line_windows(char *line)
 // return its exit status.
 int run_command_line(char *line)
 {
-  char *argv[] = {"/bin/sh", "-c", line, 0};
+  char *argv[] = {"/bin/sh", "-c", line, 0}, *args;
+  int rc;
 
-  if (IsWindows()) return run_command_line_windows(line);
+  if (!IsWindows()) return xrun(argv);
+  // With /s, cmd.exe removes only the first and last quote, so LINE between
+  // them reaches it unchanged; /d skips its AutoRun commands.
+  args = xmprintf("/d /s /c \"%s\"", line);
+  rc = run_comspec_windows(args);
+  free(args);
+
+  return rc;
+}
+
+// Start the system's command interpreter reading commands from standard
+// input, and return its exit status.
+static int run_interpreter(void)
+{
+  char *argv[] = {"/bin/sh", 0};
+
+  if (IsWindows()) return run_comspec_windows("/d");
 
   return xrun(argv);
 }
@@ -153,6 +171,6 @@ void run_main(void)
     if (*toys.optargs) help_exit("-c takes no PROGRAM");
     toys.exitval = run_command_line(IsWindows() ? windows_original_arg(TT.c)
       : TT.c);
-  } else if (!*toys.optargs) help_exit("needs -c LINE or PROGRAM");
+  } else if (!*toys.optargs) toys.exitval = run_interpreter();
   else toys.exitval = run_argv(toys.optargs);
 }

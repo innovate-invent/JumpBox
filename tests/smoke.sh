@@ -49,3 +49,10 @@ t run-c "$T run -c 'echo \"a  b\"; exit 3'; echo \$?" "a  b
 3"
 t run-program "$T run printf '%s-' x 'y z'" "x-y z-"
 t run-multiplexer-c "$T -c 'echo hi'" hi
+# With neither, the interpreter reads commands from standard input; a login
+# shell's name, starting with "-", runs it too. An APE started by execve() on
+# Linux runs through its shell script header, which starts it again by its
+# path, so the name comes from a link (./-toybox, as $0 must not start with -).
+t run-interpreter "printf 'echo \$((6*7))\\nexit 4\\n' | $T run; echo \$?" "42
+4"
+t run-multiplexer-login "ln -s $T ./-toybox && echo 'echo hi' | ./-toybox" hi
