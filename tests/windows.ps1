@@ -251,7 +251,11 @@ Check 'term-fallback-exit-status' $script:status 6
 $termScript = Fresh 'term.txt'
 Set-Content -Path $termScript -Value "echo term-login-ok`r`nexit 3`r`n" -NoNewline
 $out = Agent $fallback "ssh.exe -tt -p PORT $client $me@127.0.0.1 < `"$termScript`""
-Check 'term-fallback-login' ((Plain-Lines $out) -contains 'term-login-ok') 'True'
+# The pseudoconsole may place lines with cursor moves rather than line ends,
+# so look for the output anywhere but in the echoed command.
+$plain = (Plain-Lines $out) -join "`n"
+Check 'term-fallback-login' ($plain -match '(?<!echo )term-login-ok') 'True'
+if ($plain -notmatch '(?<!echo )term-login-ok') { "term-fallback-login output: [$plain]" }
 Check 'term-fallback-login-exit-status' $script:status 3
 Check 'term-exits' $script:agentExited 'True'
 # scp -O runs the agent's own scp, which takes Cosmopolitan's paths.
