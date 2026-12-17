@@ -135,12 +135,15 @@ static char *split_port(char *spec, char **addr)
 
 // Run Dropbear on fd as descriptor 0. Doesn't return. Its -e passes the
 // agent's environment on to sessions, and with DROPBEAR_SVR_PASS_ON_PATH
-// that includes PATH.
+// that includes PATH. With DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL, -X ends it
+// once the session's channel has closed, without waiting for a client who
+// may be gone: Windows' ssh.exe kills its ProxyCommand on exit, before
+// relay can pass the disconnect on.
 static void serve(int fd)
 {
-  char keepalive[24], *argv[16] = {"dropbear", "-i", "-R", "-E", "-e",
+  char keepalive[24], *argv[16] = {"dropbear", "-i", "-R", "-E", "-e", "-X",
     "-D", TT.k, "-K", keepalive};
-  int argc = 9;
+  int argc = 10;
 
   sprintf(keepalive, "%ld", FLAG(K) ? TT.K : AGENT_KEEPALIVE);
   if (TT.s) {

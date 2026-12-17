@@ -268,13 +268,13 @@ $null = Agent '' "$scp $($me)@127.0.0.1:$(Unix-Path $up) `"$down`""
 Check 'scp-download' ((Get-FileHash $down -ErrorAction SilentlyContinue).Hash -eq (Get-FileHash $big).Hash) 'True'
 # A file pair, through the link layer, with relay as ssh.exe's ProxyCommand.
 # Windows' ssh.exe kills relay with TerminateProcess() as it exits, before
-# relay passes on the goodbye, so the agent ends only by its keepalive and
-# the link's timeout, here kept short.
+# relay passes on the goodbye, so the agent must end with the session's
+# channel (-X): its keepalive and the link's timeout are off here.
 function Files-Ssh($command, $stdin) {
   $m2a = Fresh 'm2a'; $a2m = Fresh 'a2m'
   $line = "ssh.exe $client -o `"ProxyCommand=$work\toybox.exe relay -r $a2m -w $m2a`" $me@files $command"
   if ($stdin) { $line += " < `"$stdin`"" }
-  Agent "-r $(Unix-Path $m2a) -w $(Unix-Path $a2m) -K 1 -o timeout=3" $line
+  Agent "-r $(Unix-Path $m2a) -w $(Unix-Path $a2m) -K 0 -o timeout=0" $line
 }
 Check 'files-command' (Files-Ssh 'echo hi') 'hi'
 Check 'files-exits' $script:agentExited 'True'

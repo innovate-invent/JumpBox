@@ -47,3 +47,7 @@
 /* On Windows the agent gives terminal sessions their terminal through its
  * own pty command, with "-Y" */
 #define DROPBEAR_SVR_TERMINAL_PROGRAM 1
+
+/* The agent serves one session, and ends with its channel through "-X"
+ * rather than waiting for a client who may be gone */
+#define DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL 1

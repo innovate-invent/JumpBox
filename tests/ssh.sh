@@ -110,6 +110,14 @@ t scp-download "$C $USER@scp:$PWD/big down && cmp big down && echo same" same
 t scp-shell-syntax "$S -o ProxyCommand='env PATH=/nowhere $T agent -k keys 2>>agent.log' $USER@scp 'scp -t . </dev/null; echo \$?' 2>/dev/null" 127
 t scp-quoted-path "$C big \"$USER@scp:'$PWD/a b'\" && cmp big 'a b' && echo same" same
 
+# The agent ends with the session's channel (-X), without waiting for the
+# client to disconnect: here OpenSSH's connection sharing keeps it connected.
+# The keepalive is off, so only that can end it.
+CM="-o ControlMaster=yes -o ControlPath=$PWD/cm -o ControlPersist=60"
+t last-channel-ends-agent "$S $CM -o ProxyCommand='$T agent -k keys -K 0 2>>agent.log' $USER@cm echo hi; for i in \$(seq 50); do pgrep -f 'agent -k keys -K 0' >/dev/null || { echo gone; break; }; sleep 0.1; done" "hi
+gone"
+ssh -O exit -o ControlPath=$PWD/cm cm 2>/dev/null
+
 # Serial lines and file pairs, through the link layer, with relay on the
 # client's side. serial-line.py stands in for a serial line, noisy if asked.
 R="$S -o ProxyCommand='$T relay"

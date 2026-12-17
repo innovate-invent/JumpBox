@@ -62,7 +62,9 @@ toybox.com agent -r in -w out        # a pair of files: read in, write out
 
 ### Vanished Peers
 
-An operator can vanish without closing the session: a pulled cable, a killed `ssh`, or on Windows any `ssh` session over `relay`, since Windows' OpenSSH ends its ProxyCommand with `TerminateProcess()` before `relay` has passed on the goodbye. So the agent asks a quiet client for a reply every `-K SECONDS` (default 30, the build-time constant `AGENT_KEEPALIVE`; `0` turns it off) and ends the session after 3 go unanswered. Over a serial line or file pair the link layer's `timeout` (below) also ends it once a request has gone unacknowledged that long. With the defaults the agent is gone at most 90 s after it last heard from the operator: the keepalive goes out within 30 s, and both the link's 60 s timeout and Dropbear's 3 × 30 s end it 90 s after that last packet.
+The agent ends as soon as the session's channel has closed, without waiting for the client to disconnect. On Windows that matters for every `ssh` session over `relay`: Windows' OpenSSH ends its ProxyCommand with `TerminateProcess()` before `relay` has passed on the goodbye. It also means a client sharing one connection between sessions (OpenSSH's `ControlMaster`) loses it when the first session ends.
+
+An operator can also vanish while a session is still open: a pulled cable or a killed `ssh`. So the agent asks a quiet client for a reply every `-K SECONDS` (default 30, the build-time constant `AGENT_KEEPALIVE`; `0` turns it off) and ends the session after 3 go unanswered. Over a serial line or file pair the link layer's `timeout` (below) also ends it once a request has gone unacknowledged that long. With the defaults the agent is gone at most 90 s after it last heard from the operator: the keepalive goes out within 30 s, and both the link's 60 s timeout and Dropbear's 3 × 30 s end it 90 s after that last packet.
 
 The link layer only times out while it has something waiting to be acknowledged, so on the operator's side give `ssh` `-o ServerAliveInterval=30`; an idle `ssh` then sends requests too, and `relay` ends when the agent has vanished.
 
