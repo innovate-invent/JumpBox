@@ -4,19 +4,20 @@
  *
  * No standard
 
-USE_PTY(NEWTOY(pty, "^<1s:r#<0", TOYFLAG_USR|TOYFLAG_BIN))
+USE_PTY(NEWTOY(pty, "^<1a:s:r#<0", TOYFLAG_USR|TOYFLAG_BIN))
 
 config PTY
   bool "pty"
   default y
   help
-    usage: pty [-s COLSxROWS] [-r FD] PROGRAM [ARG...]
+    usage: pty [-a NAME] [-s COLSxROWS] [-r FD] PROGRAM [ARG...]
 
     Run PROGRAM in a new pseudoterminal, pass standard input to it and its
     output to standard output, and exit with its exit status. For Windows,
     whose pseudoconsole a program can't open as a device: an SSH server on
     other systems gives sessions a terminal itself.
 
+    -a	Give PROGRAM NAME as its argv[0], as a login shell's "-sh"
     -s	Terminal size (default 80x24)
     -r	Read size changes from FD, one "COLS ROWS" line each
 */
@@ -41,9 +42,16 @@ config PTY
 #include "libc/nt/synchronization.h"
 #include "libc/proc/ntspawn.h"
 
+// Cosmopolitan's PATH search, as execvp() finds a program, suffix included,
+// declared in its libc/calls/calls.h for _COSMO_SOURCE, which the toybox
+// build includes before that takes effect, under the name it gives it there
+// (#define commandv __commandv).
+char *__commandv(const char *, char *, size_t);
+
 GLOBALS(
   long r;
   char *s;
+  char *a;
 )
 
 #define PTY_COLS 80
@@ -165,13 +173,39 @@ static char16_t *pty_environment(void)
   return block;
 }
 
+// PATH in Windows' form, in place: Cosmopolitan's /c/dir is c:\dir. (Its
+// mungentpath() is for PATH lists, and would turn the colon of c:/dir into
+// a separator.)
+static void pty_windows_path(char *path)
+{
+  if (path[0] == '/' && isalpha(path[1]) && path[2] == '/') {
+    path[0] = path[1];
+    path[1] = ':';
+  }
+  for (; *path; path++) if (*path == '/') *path = '\\';
+}
+
+// The program file to run for ARGV[0], in UTF-16, when -a gives it another
+// argv[0]: Windows then can't find it from the command line.
+static char16_t *pty_program_file(char *name)
+{
+  char path[PATH_MAX];
+  char16_t *path16 = xmalloc(sizeof(path)*sizeof(*path16));
+
+  if (!__commandv(name, path, sizeof(path))) perror_exit("%s", name);
+  pty_windows_path(path);
+  tprecode8to16(path16, sizeof(path), path);
+
+  return path16;
+}
+
 static void pty_windows(char **argv, struct NtCoord size)
 {
   int64_t in_read, in_write, out_read, out_write, console;
   struct NtStartupInfoEx si = {.StartupInfo = {.cb = sizeof(si),
     .dwFlags = kNtStartfUsestdhandles}};
   struct NtProcessInformation pi;
-  char16_t *cmdline = xmalloc(PTY_CMDLINE_MAX*sizeof(*cmdline));
+  char16_t *cmdline = xmalloc(PTY_CMDLINE_MAX*sizeof(*cmdline)), *program = 0;
   pthread_t input, output, sizes;
   size_t attrsize = 0;
   uint32_t code;
@@ -194,9 +228,13 @@ static void pty_windows(char **argv, struct NtCoord size)
       || !UpdateProcThreadAttribute(si.lpAttributeList, 0,
         PTY_ATTRIBUTE_PSEUDOCONSOLE, (void *)console, sizeof(console), 0, 0))
     error_exit("can't attach the pseudoconsole");
+  if (TT.a) {
+    program = pty_program_file(*argv);
+    *argv = TT.a;
+  }
   if (mkntcmdline(cmdline, argv, PTY_CMDLINE_MAX) >= PTY_CMDLINE_MAX)
     error_exit("command line too long");
-  if (!CreateProcess(0, cmdline, 0, 0, 0,
+  if (!CreateProcess(program, cmdline, 0, 0, 0,
       kNtExtendedStartupinfoPresent|kNtCreateUnicodeEnvironment,
       pty_environment(), 0, &si.StartupInfo, &pi))
     error_exit("can't run %s", *argv);

@@ -9,9 +9,14 @@ created.
 The terminal request then only keeps the window size; terminal modes are
 left to the program. The session runs, without a pty,
 
-	program -s COLSxROWS -r 3 SHELL [-c CMD]
+	program -s COLSxROWS -r 3 SHELL -c CMD
 
-with argv[0] "pty", naming its function for a program serving several,
+or for a login shell, with no command,
+
+	program -a -SHELLNAME -s COLSxROWS -r 3 SHELL
+
+-a giving the shell the name a login shell gets, with argv[0] "pty",
+naming its function for a program serving several,
 and the read end of a pipe as its descriptor 3, on which each later window
 size change arrives as a "COLS ROWS" line.
 
@@ -67,7 +72,7 @@ index 3bcad66..b9c1bc8 100644
  
  extern svr_runopts svr_opts;
 diff --git a/src/svr-chansession.c b/src/svr-chansession.c
-index 41d7200..8618b5b 100644
+index 41d7200..d88263f 100644
 --- a/src/svr-chansession.c
 +++ b/src/svr-chansession.c
 @@ -46,7 +46,12 @@ static int sessionpty(struct ChanSess * chansess);
@@ -178,7 +183,7 @@ index 41d7200..8618b5b 100644
  		/* want pty */
  		ret = ptycommand(channel, chansess);
  	}
-@@ -818,6 +875,64 @@ static int noptycommand(struct Channel *channel, struct ChanSess *chansess) {
+@@ -818,6 +875,84 @@ static int noptycommand(struct Channel *channel, struct ChanSess *chansess) {
  	return DROPBEAR_SUCCESS;
  }
  
@@ -210,18 +215,38 @@ index 41d7200..8618b5b 100644
 +}
 +
 +/* Run the terminal program in the child, as
-+ * "pty -s COLSxROWS -r 3 SHELL [-c CMD]", argv[0] naming its function for a
-+ * program serving several, with the size pipe as descriptor 3. Doesn't
++ * "pty -s COLSxROWS -r 3 SHELL -c CMD", or for a login shell
++ * "pty -a -SHELLNAME -s COLSxROWS -r 3 SHELL", giving the shell the name
++ * run_shell_command() gives it. argv[0] names the program's function for a
++ * program serving several, and the size pipe is descriptor 3. Doesn't
 + * return. */
 +static void run_terminal_program(const struct ChanSess *chansess,
 +		char *usershell) {
 +	char size[32];
-+	char *argv[] = {"pty", "-s", size, "-r", "3", usershell,
-+		chansess->cmd ? "-c" : NULL, chansess->cmd, NULL};
-+	unsigned int i;
++	char *argv[12];
++	unsigned int i, argc = 0;
 +
 +	snprintf(size, sizeof(size), "%ux%u", chansess->term_cols,
 +			chansess->term_rows);
++	argv[argc++] = "pty";
++	if (!chansess->cmd) {
++		/* a login shell should be "-bash" for "/bin/bash" etc */
++		char *baseshell = basename(usershell);
++		int len = strlen(baseshell) + 2; /* 2 for "-" */
++		argv[argc++] = "-a";
++		argv[argc] = (char*)m_malloc(len);
++		snprintf(argv[argc++], len, "-%s", baseshell);
++	}
++	argv[argc++] = "-s";
++	argv[argc++] = size;
++	argv[argc++] = "-r";
++	argv[argc++] = "3";
++	argv[argc++] = usershell;
++	if (chansess->cmd) {
++		argv[argc++] = "-c";
++		argv[argc++] = chansess->cmd;
++	}
++	argv[argc] = NULL;
 +	if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) {
 +		dropbear_exit("signal() error");
 +	}
@@ -243,7 +268,7 @@ index 41d7200..8618b5b 100644
  /* Execute a command or shell within a pty environment, and set up
   * redirection as appropriate.
   * Returns DROPBEAR_SUCCESS or DROPBEAR_FAILURE */
-@@ -1089,6 +1204,11 @@ static void execchild(const void *user_data) {
+@@ -1089,6 +1224,11 @@ static void execchild(const void *user_data) {
  #endif
  
  	usershell = m_strdup(get_user_shell());

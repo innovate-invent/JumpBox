@@ -238,6 +238,13 @@ Check 'term-exit-status' $script:status 7
 $out = Term-Ssh $fallback '"echo term-fallback & exit 6"'
 Check 'term-fallback' ((Plain-Lines $out) -contains 'term-fallback') 'True'
 Check 'term-fallback-exit-status' $script:status 6
+# With no command, pty gives the fallback a login shell's name (-a), and it
+# runs cmd.exe, here reading a script typed ahead into the terminal.
+$termScript = Fresh 'term.txt'
+Set-Content -Path $termScript -Value "echo term-login-ok`r`nexit 3`r`n" -NoNewline
+$out = Agent $fallback "ssh.exe -tt -p PORT $client $me@127.0.0.1 < `"$termScript`""
+Check 'term-fallback-login' ((Plain-Lines $out) -contains 'term-login-ok') 'True'
+Check 'term-fallback-login-exit-status' $script:status 3
 Check 'term-exits' $script:agentExited 'True'
 # scp -O runs the agent's own scp, which takes Cosmopolitan's paths.
 function Unix-Path($path) { '/' + $path.Substring(0,1) + ($path.Substring(2) -replace '\\','/') }
