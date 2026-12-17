@@ -62,7 +62,7 @@ toybox.com agent -r in -w out        # a pair of files: read in, write out
 
 ### Vanished Peers
 
-The agent ends as soon as the session's channel has closed, without waiting for the client to disconnect. On Windows that matters for every `ssh` session over `relay`: Windows' OpenSSH ends its ProxyCommand with `TerminateProcess()` before `relay` has passed on the goodbye. It also means a client sharing one connection between sessions (OpenSSH's `ControlMaster`) loses it when the first session ends.
+The agent ends once the session's channel has closed, without waiting for the client to disconnect, and waits at most 2 s for the client's side of the close (the Dropbear build-time constant `DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL_WAIT`). On Windows that matters for every `ssh` session over `relay`: Windows' OpenSSH ends its ProxyCommand with `TerminateProcess()` before `relay` has passed on its close. It also means a client sharing one connection between sessions (OpenSSH's `ControlMaster`) loses it when the first session ends.
 
 An operator can also vanish while a session is still open: a pulled cable or a killed `ssh`. So the agent asks a quiet client for a reply every `-K SECONDS` (default 30, the build-time constant `AGENT_KEEPALIVE`; `0` turns it off) and ends the session after 3 go unanswered. Over a serial line or file pair the link layer's `timeout` (below) also ends it once a request has gone unacknowledged that long. With the defaults the agent is gone at most 90 s after it last heard from the operator: the keepalive goes out within 30 s, and both the link's 60 s timeout and Dropbear's 3 × 30 s end it 90 s after that last packet.
 

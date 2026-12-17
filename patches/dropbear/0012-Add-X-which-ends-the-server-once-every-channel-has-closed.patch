@@ -1,0 +1,177 @@
+Add -X, which ends the server once every channel has closed
+
+A server started for one connection, inetd-style, ends when its client
+disconnects. A client that runs it through a program in its
+ProxyCommand may kill that program on exit before the disconnect gets
+through: Win32-OpenSSH ends its ProxyCommand with TerminateProcess(),
+whatever the signal (w32_kill() in
+contrib/win32/win32compat/signal_sigchld.c). The server then waits for
+a keepalive or idle timeout to notice.
+
+With DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL set, -X ends the server once
+it has had a channel and every channel has gone, after both sides sent
+their close, as Dropbear's client does (cli_sessionloop()). Such a
+client may kill its ProxyCommand before its own close gets through, so
+once every channel has sent the server's close and the write queue is
+empty, the server waits at most DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL_WAIT
+seconds (default 2) for the client's. It can't end straight away:
+closing a TCP connection with the client's close unread makes OpenSSH
+report the connection closed by the remote host and lose the exit
+status, and so does shutting down only the sending side.
+
+The check is at the top of session_loop(), after the previous pass's
+writes and before the wait for input, whose timeout is cut to 1 s while
+the server waits for the client's close.
+
+A client that opens channels one after another over one connection,
+such as OpenSSH's connection sharing, loses the connection when the
+first one ends.
+
+diff --git a/src/common-session.c b/src/common-session.c
+index 95e9c09..866c502 100644
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -154,6 +154,50 @@ void common_session_init(int sock_in, int sock_out) {
+ 	TRACE(("leave session_init"))
+ }
+ 
++#if DROPBEAR_SERVER && DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++/* When, with -X, every channel had sent its close and the write queue was
++ * empty; 0 while that isn't so. */
++static time_t svr_all_closed_since;
++
++/* With -X, end the server once it has had a channel and every channel has
++ * gone. A client's close normally follows the server's within moments, but
++ * one that kills its ProxyCommand on exit may never get it through, so once
++ * every channel has sent its own close and the exit status and close have
++ * been written, wait at most DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL_WAIT for
++ * the client's. Ending sooner would close a TCP connection with the
++ * client's close unread, and OpenSSH then reports the connection closed and
++ * loses the exit status. */
++static void svr_check_exit_with_last_channel(void) {
++	static int had_channel;
++	unsigned int i;
++
++	if (!IS_DROPBEAR_SERVER || !svr_opts.exit_with_last_channel) {
++		return;
++	}
++	if (ses.chancount > 0) {
++		had_channel = 1;
++	} else if (had_channel) {
++		dropbear_close("Exited after the last channel closed");
++	}
++	if (!had_channel || !isempty(&ses.writequeue)) {
++		svr_all_closed_since = 0;
++		return;
++	}
++	for (i = 0; i < ses.chansize; i++) {
++		if (ses.channels[i] && !ses.channels[i]->sent_close) {
++			svr_all_closed_since = 0;
++			return;
++		}
++	}
++	if (!svr_all_closed_since) {
++		svr_all_closed_since = monotonic_now();
++	} else if (monotonic_now() - svr_all_closed_since
++			>= DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL_WAIT) {
++		dropbear_close("Exited after the last channel closed");
++	}
++}
++#endif
++
+ void session_loop(void(*loophandler)(void)) {
+ 
+ 	fd_set readfd, writefd;
+@@ -164,8 +208,19 @@ void session_loop(void(*loophandler)(void)) {
+ 	for(;;) {
+ 		const int writequeue_has_space = (ses.writequeue_len <= 2*TRANS_MAX_PAYLOAD_LEN);
+ 
++#if DROPBEAR_SERVER && DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++		/* Checked before waiting, after the last pass's writes. */
++		svr_check_exit_with_last_channel();
++#endif
++
+ 		timeout.tv_sec = select_timeout();
+ 		timeout.tv_usec = 0;
++#if DROPBEAR_SERVER && DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++		/* Wake to end the wait for the client's close. */
++		if (svr_all_closed_since && timeout.tv_sec > 1) {
++			timeout.tv_sec = 1;
++		}
++#endif
+ 		DROPBEAR_FD_ZERO(&writefd);
+ 		DROPBEAR_FD_ZERO(&readfd);
+ 
+diff --git a/src/default_options.h b/src/default_options.h
+index 018aa4c..9cbe3e5 100644
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -315,6 +315,17 @@ group1 in Dropbear server too */
+    server's own, for systems whose terminals can't be opened as a device. */
+ #define DROPBEAR_SVR_TERMINAL_PROGRAM 0
+ 
++/* Set this to 1 for a "-X" option, which ends the server once every
++   channel it has had has closed, rather than waiting for the client to
++   disconnect, and waits only a short time for the client's side of the
++   close. For an inetd-style server whose client may vanish without
++   disconnecting, such as a program in an SSH client's ProxyCommand that
++   the client kills on exit. */
++#define DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL 0
++/* How long, in seconds, "-X" waits for the client's close once every
++   channel has sent its own */
++#define DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL_WAIT 2
++
+ /* ~/.ssh/authorized_keys authentication.
+  * You must define DROPBEAR_SVR_PUBKEY_AUTH in order to use plugins. */
+ #define DROPBEAR_SVR_PUBKEY_AUTH 1
+diff --git a/src/runopts.h b/src/runopts.h
+index b9c1bc8..eeb2b7a 100644
+--- a/src/runopts.h
++++ b/src/runopts.h
+@@ -139,6 +139,10 @@ typedef struct svr_runopts {
+ 	char *terminal_program;
+ #endif
+ 
++#if DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++	int exit_with_last_channel;
++#endif
++
+ } svr_runopts;
+ 
+ extern svr_runopts svr_opts;
+diff --git a/src/svr-runopts.c b/src/svr-runopts.c
+index e3f0bfb..f9bebe9 100644
+--- a/src/svr-runopts.c
++++ b/src/svr-runopts.c
+@@ -103,6 +103,9 @@ static void printhelp(const char * progname) {
+ #endif
+ #if DROPBEAR_SVR_TERMINAL_PROGRAM
+ 					"-Y program	Give terminal sessions their terminal through program\n"
++#endif
++#if DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++					"-X		Exit once every channel has closed\n"
+ #endif
+ 					"-p [address:]port\n"
+ 					"		Listen on specified tcp port (and optionally address),\n"
+@@ -194,6 +197,9 @@ void svr_getopts(int argc, char ** argv) {
+ #endif
+ #if DROPBEAR_SVR_TERMINAL_PROGRAM
+ 	svr_opts.terminal_program = NULL;
++#endif
++#if DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++	svr_opts.exit_with_last_channel = 0;
+ #endif
+ 	svr_opts.reexec_childpipe = -1;
+ 
+@@ -268,6 +274,11 @@ void svr_getopts(int argc, char ** argv) {
+ 					next = &svr_opts.terminal_program;
+ 					break;
+ #endif
++#if DROPBEAR_SVR_EXIT_WITH_LAST_CHANNEL
++				case 'X':
++					svr_opts.exit_with_last_channel = 1;
++					break;
++#endif
+ 
+ #if DROPBEAR_SVR_LOCALANYFWD
+ 				case 'j':
