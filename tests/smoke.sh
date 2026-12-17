@@ -1,8 +1,11 @@
-# Runs in the test container; expects the APE in /out.
-cp /out/toybox.com /tmp/toybox; cd /tmp; T=/tmp/toybox; file $T
+# Usage: smoke.sh [APE], by default /out/toybox.com as the test container has
+# it. Runs each check in a new directory and exits non-zero if any fails.
+ape=$(cd "$(dirname "${1:-/out/toybox.com}")" && pwd)/$(basename "${1:-/out/toybox.com}")
+cd "$(mktemp -d)"; cp "$ape" toybox; T=$PWD/toybox; file $T
 $T | wc -w; $T
 echo "--- tests"
-t(){ r=$(eval "$2" 2>&1); [ "$r" = "$3" ] && echo "ok $1" || echo "FAIL $1: got [$r] want [$3]"; }
+failures=0
+t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; failures=$((failures + 1)); fi; }
 mkdir d; printf 'b\na\nc\n' > d/f; ln -s f d/l
 t cat "$T cat d/f | head -1" b
 t sort "$T sort d/f | tr '\n' ' '" "a b c "
@@ -68,3 +71,5 @@ t run-multiplexer-login "ln -s $T ./-toybox && echo 'echo hi' | ./-toybox" hi
 # pty is for Windows' pseudoconsole; elsewhere it refuses.
 t pty-refused "$T pty true 2>&1 | grep -c pseudoconsole; $T pty true 2>/dev/null; echo \$?" "1
 1"
+echo "$failures failed"
+[ "$failures" = 0 ]
