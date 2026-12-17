@@ -1,10 +1,10 @@
 #!/bin/bash
 # Runs inside the build container: patch a copy of toybox, build the APE and
-# embed a prebuilt Apple Silicon loader. Expects the project at /src (read-only)
-# and an output directory at /out.
+# embed a prebuilt Apple Silicon loader. Expects the project at /src and toybox
+# at /toybox (both read-only), and an output directory at /out.
 set -e
 BIN=/opt/cosmocc/bin
-cp -r /src/toybox /tmp/toybox
+cp -r /toybox /tmp/toybox
 cd /tmp/toybox
 for p in /src/patches/toybox/*.patch; do patch -s -p1 < "$p"; done
 # JumpBox's own commands, as one more toybox directory.

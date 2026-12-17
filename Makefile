@@ -29,10 +29,19 @@ DROPBEAR ?= 1
 ifeq ($(filter 0 1,$(DROPBEAR)),)
 $(error DROPBEAR must be 0 or 1)
 endif
-# Checkouts of KCP and cobs-c for the link layer, built in with DROPBEAR=1.
+# Checkouts of toybox, and of Dropbear, KCP and cobs-c, built in with
+# DROPBEAR=1. Each defaults to its submodule.
+TOYBOX_DIR ?= toybox
+DROPBEAR_DIR ?= dropbear
 KCP_DIR ?= kcp
 COBS_DIR ?= cobs-c
+ifneq ($(words $(wildcard $(TOYBOX_DIR)/main.c $(TOYBOX_DIR)/scripts/make.sh)),2)
+$(error TOYBOX_DIR=$(TOYBOX_DIR) has no main.c and scripts/make.sh: run git submodule update --init toybox)
+endif
 ifeq ($(DROPBEAR),1)
+ifneq ($(words $(wildcard $(DROPBEAR_DIR)/configure $(DROPBEAR_DIR)/src/svr-main.c)),2)
+$(error DROPBEAR_DIR=$(DROPBEAR_DIR) has no configure and src/svr-main.c: run git submodule update --init dropbear)
+endif
 ifneq ($(words $(wildcard $(KCP_DIR)/ikcp.c $(KCP_DIR)/ikcp.h)),2)
 $(error KCP_DIR=$(KCP_DIR) has no ikcp.c and ikcp.h: run git submodule update --init kcp)
 endif
@@ -41,7 +50,8 @@ $(error COBS_DIR=$(COBS_DIR) has no cobs.c and cobs.h: run git submodule update 
 endif
 endif
 RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
-  -v $(abspath $(KCP_DIR)):/kcp:ro -v $(abspath $(COBS_DIR)):/cobs:ro
+  -v $(abspath $(TOYBOX_DIR)):/toybox:ro \
+  $(if $(filter 1,$(DROPBEAR)),-v $(abspath $(DROPBEAR_DIR)):/dropbear:ro -v $(abspath $(KCP_DIR)):/kcp:ro -v $(abspath $(COBS_DIR)):/cobs:ro)
 
 DROPBEAR_TAR = dropbear-2026.94.tar.bz2
 DROPBEAR_URL ?= https://matt.ucc.asn.au/dropbear/releases/$(DROPBEAR_TAR)

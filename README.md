@@ -29,6 +29,8 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 | `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
 | `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
 | `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands, and the link layer for `agent` and `relay`; `0` leaves them out, and those commands refuse to run |
+| `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
+| `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
 | `KCP_DIR` | `kcp` | Checkout of KCP to build the link layer with; it must hold `ikcp.c` and `ikcp.h` |
 | `COBS_DIR` | `cobs-c` | Checkout of cobs-c to build the link layer with; it must hold `cobs.c` and `cobs.h` |
 

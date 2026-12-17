@@ -3,7 +3,8 @@
 # combine its server and scp into one relocatable object per architecture,
 # with every global symbol but the entry points made local, so none clashes
 # with toybox's. Writes $1/dropbear.o and $1/.aarch64/dropbear.o, the layout
-# cosmocc links as one fat object. Expects the project at /src.
+# cosmocc links as one fat object. Expects the project at /src and Dropbear
+# at /dropbear.
 set -e
 OUT=$1
 BIN=/opt/cosmocc/bin
@@ -11,7 +12,7 @@ BIN=/opt/cosmocc/bin
 # toybox names the scp command's function the same.
 KEEP="dropbear_main dropbear_scp_main"
 rm -rf /tmp/dropbear
-cp -r /src/dropbear /tmp/dropbear
+cp -r /dropbear /tmp/dropbear
 cd /tmp/dropbear
 for p in /src/patches/dropbear/*.patch; do patch -s -p1 < "$p"; done
 cp /src/config/dropbear.h localoptions.h
