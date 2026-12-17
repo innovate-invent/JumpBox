@@ -13,7 +13,8 @@ cd "$(mktemp -d)" && cd "$(pwd -P)"
 cp "$ape" toybox; T="$launch$PWD/toybox"
 echo "machine: $($T uname -sm)"
 failures=0
-t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; failures=$((failures + 1)); fi; }
+# A failure shows what the agent logged since the check started.
+t(){ l=$(cat agent.log 2>/dev/null | wc -l); r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; tail -n +$((l + 1)) agent.log 2>/dev/null | sed 's/^/  agent: /'; failures=$((failures + 1)); fi; }
 # macOS has shasum but, before macOS 15, no sha256sum.
 sum(){ if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi | cut -c1-64; }
 # Each listening test gets its own port.
@@ -59,10 +60,11 @@ t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c 
 # the terminal, with CR LF line ends, and an interactive shell echoes its
 # input, so checks look for what only the shell's output holds.
 nocr(){ tr -d '\r'; }
-# The terminal's name differs by system (/dev/pts/0, /dev/ttys001). Input
-# stays open while the command runs: Dropbear closes a terminal at the end
-# of its input, before a command started at once has taken it.
-t term-command "sleep 3 | TERM=xterm-256color $S -tt $P $USER@term 'tty | grep -c ^/dev/; echo \$TERM' | nocr" "$(printf '1\nxterm-256color')"
+# The terminal's name differs by system (/dev/pts/0, /dev/ttys001).
+t term-command "TERM=xterm-256color $S -tt $P $USER@term 'tty | grep -c ^/dev/; echo \$TERM' </dev/null | nocr" "$(printf '1\nxterm-256color')"
+# Input that ends before the command has written anything leaves its
+# output to come through the terminal.
+t term-input-ends "$S -tt $P $USER@term 'sleep 1; echo late' </dev/null | nocr" late
 # The prompt comes before the output, on its line.
 t term-shell "printf 'echo shell-\$((6*7))\\nexit 3\\n' | $S -tt $P $USER@term | nocr | grep -c 'shell-42'; echo \${PIPESTATUS[1]}" "$(printf '1\n3')"
 t term-agent-exits "pgrep -f 'agent -k keys' | grep -c ." 0

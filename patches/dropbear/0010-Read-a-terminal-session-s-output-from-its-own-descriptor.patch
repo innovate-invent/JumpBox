@@ -1,0 +1,38 @@
+Read a terminal session's output from its own descriptor
+
+A terminal session used the pty master as both its write and read
+descriptor, without bidir_fd. When the client's input ended,
+check_close() closed the write descriptor, which closed the master and
+hung up the terminal before the command's output was read: for example
+"ssh -tt host cmd < /dev/null" lost cmd's output.
+
+Client input now goes to a dup() of the master, so closing it leaves the
+master open for output until the command ends, as OpenSSH's
+do_exec_pty() does with its own dup(). The master stays the read
+descriptor so window size changes still reach it after the input ends.
+
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+index 98516e6..41d7200 100644
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -934,10 +934,18 @@ static int ptycommand(struct Channel *channel, struct ChanSess *chansess) {
+ 		addchildpid(chansess, pid);
+ 
+ 		close(chansess->slave);
+-		channel->writefd = chansess->master;
++		/* Client input goes to a descriptor of its own, so that closing it
++		   when the client's input ends leaves the master open for the
++		   command's output, as OpenSSH's do_exec_pty() does. The master
++		   itself stays open until the output ends, for window size
++		   changes. */
++		channel->writefd = dup(chansess->master);
++		if (channel->writefd < 0) {
++			dropbear_exit("dup() error");
++		}
+ 		channel->readfd = chansess->master;
+ 		/* don't need to set stderr here */
+-		ses.maxfd = MAX(ses.maxfd, chansess->master);
++		ses.maxfd = MAX(ses.maxfd, MAX(chansess->master, channel->writefd));
+ 		channel->bidir_fd = 0;
+ 
+ 		setnonblocking(chansess->master);
