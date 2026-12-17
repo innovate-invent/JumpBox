@@ -9,6 +9,8 @@ USE_AGENT(NEWTOY(agent, ">0l:c:k:s:t:b#r:w:o*K#<0[!lctr][!lctw]", TOYFLAG_USR|TO
 config AGENT
   bool "agent"
   default y
+  # Serial lines and file pairs open through relay_channel_open() in relay.c.
+  depends on RELAY
   help
     usage: agent [-l [ADDR:]PORT | -c HOST:PORT | -t TTY [-b BAUD] | -r FILE -w FILE] [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
 
