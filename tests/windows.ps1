@@ -72,6 +72,14 @@ Check 'tar-list' ((Timed 30 $T 'tar tf x.tar') -replace "\s+", ' ') 'f g'
 Check 'absolute-path' (Timed 30 $T "cat `"$($work -replace '\\','/')/f`"").Trim().Split("`n")[0] 'b'
 Check 'timezone' (Timed 30 $T 'date -u -d @0 +%Y') '1970'
 $env:TZ = 'Europe/Berlin'; Check 'zone-name' (Timed 30 $T 'date -d @0 +%Z') 'CET'; Remove-Item Env:TZ
+# Commands that read system information. PowerShell's -eq ignores case.
+Check 'gzip' (Timed 30 $T 'gzip -k f') ''
+Check 'gunzip' (Timed 30 $T 'gzip -dc f.gz').Trim().Split("`n")[0] 'b'
+Check 'hostname' (Timed 30 $T 'hostname') $env:COMPUTERNAME
+Check 'uptime' ((Timed 30 $T 'uptime') -match ' up .*load average') $true
+Check 'free' ((Timed 30 $T 'free') -match '(?m)^Mem:') $true
+Check 'getconf' (Timed 30 $T 'getconf PAGESIZE') '4096'
+Check 'w' ((Timed 30 $T 'w').Substring(0, 4)) 'USER'
 $env:PATH = "$work;$env:PATH"
 [IO.File]::WriteAllText("$work\words", "a`nb`n")
 Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'

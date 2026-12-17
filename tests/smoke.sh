@@ -19,6 +19,15 @@ t tar "$T tar cf x.tar d && tar tf x.tar | wc -l" 3
 t untar "mkdir u; $T tar xf x.tar -C u && cat u/d/f | head -1" b
 t tgz "$T tar czf x.tgz d && tar tzf x.tgz | wc -l" 3
 t gzip "echo hi | $T gzip | gzip -d" hi
+t gunzip "echo hi | gzip | $T gzip -d" hi
+t hostname "$T hostname" "$(hostname)"
+t hostname-set "$T hostname x 2>&1; echo \$?" "hostname: setting the name isn't supported
+1"
+t uptime "$T uptime | grep -c ' up .*load average'" 1
+t free "$T free | grep -c '^Mem:'" 1
+t getconf "$T getconf PAGESIZE" "$(getconf PAGESIZE)"
+t getconf-cs "$T getconf PATH | grep -c /bin" 1
+t w "$T w | head -1 | cut -c1-4" USER
 t xargs "echo a b | $T xargs -n1 echo | wc -l" 2
 t date "$T date -u -d @0 +%Y" 1970
 t mv "$T mv e g && ls -d g" g

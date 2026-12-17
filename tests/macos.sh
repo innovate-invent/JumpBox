@@ -41,5 +41,12 @@ check tar "$($T tar cf x.tar tf 2>&1 && $T tar tf x.tar 2>&1)" tf
 mkdir odd; for n in $'a\nb' $'a\001b' a. 'a '; do $T touch "odd/$n" 2>&1; $T mkdir "odd/d$n" 2>&1; done
 check odd-names "$(ls odd | od -c | md5)" "$(mkdir odd2; for n in $'a\nb' $'a\001b' a. 'a '; do touch "odd2/$n"; mkdir "odd2/d$n"; done; ls odd2 | od -c | md5)"
 check bad-utf8 "$($T touch $'odd/a\377' 2>/dev/null; echo $?)" 1
+# Commands that read system information.
+check gzip "$(echo hi | $T gzip | gzip -d)" hi
+check hostname "$($T hostname 2>&1)" "$(hostname)"
+check uptime "$($T uptime 2>&1 | grep -c ' up .*load average')" 1
+check free "$($T free 2>&1 | grep -c '^Mem:')" 1
+check getconf "$($T getconf PAGESIZE 2>&1)" "$(getconf PAGESIZE)"
+check w "$($T w 2>&1 | head -1 | cut -c1-4)" USER
 echo "$failures failed"
 [ "$failures" = 0 ]

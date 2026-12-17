@@ -1,0 +1,57 @@
+Cosmopolitan's sysinfo() works on Linux, the BSDs, macOS and Windows, so
+include <sys/sysinfo.h> for it as for Linux; uptime and free need it.
+
+Cosmopolitan's confstr() knows only _CS_PATH, so getconf defines
+_CS_V7_ENV as undefined, as it already does on macOS.
+
+Cosmopolitan declares sethostname() but provides none, so hostname
+refuses to set the name there and still prints it.
+
+diff --git a/lib/portability.h b/lib/portability.h
+index 00309a5..688bc9f 100644
+--- a/lib/portability.h
++++ b/lib/portability.h
+@@ -199,6 +199,9 @@ void *memmem(const void *haystack, size_t haystack_length,
+ #include <sys/statfs.h>
+ #include <sys/swap.h>
+ #include <sys/sysinfo.h>
++#elif defined(__COSMOPOLITAN__)
++// Cosmopolitan's sysinfo() works on every system it runs on.
++#include <sys/sysinfo.h>
+ #endif
+ 
+ #ifdef __APPLE__
+diff --git a/toys/lsb/hostname.c b/toys/lsb/hostname.c
+index 3c15b86..b2ee96a 100644
+--- a/toys/lsb/hostname.c
++++ b/toys/lsb/hostname.c
+@@ -54,8 +54,13 @@ void hostname_main(void)
+ 
+   // Setting?
+   if (hostname) {
++    // Cosmopolitan declares sethostname() but provides none.
++#ifdef __COSMOPOLITAN__
++    error_exit("setting the name isn't supported");
++#else
+     if (sethostname(hostname, strlen(hostname)))
+       perror_exit("set '%s'", hostname);
++#endif // __COSMOPOLITAN__
+     return;
+   }
+ 
+diff --git a/toys/posix/getconf.c b/toys/posix/getconf.c
+index a6685ee..2d5ed6a 100644
+--- a/toys/posix/getconf.c
++++ b/toys/posix/getconf.c
+@@ -31,6 +31,11 @@ config GETCONF
+ #define _SC_XOPEN_UUCP -1
+ #endif
+ 
++// Cosmopolitan's confstr() knows only _CS_PATH.
++#ifdef __COSMOPOLITAN__
++#define _CS_V7_ENV -1
++#endif
++
+ #ifdef __APPLE__
+ // macOS doesn't have a bunch of stuff. The actual macOS getconf says
+ // "no such parameter", but -- unless proven otherwise -- it seems more useful
