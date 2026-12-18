@@ -1,0 +1,294 @@
+List processes from JumpBox's process backend where /proc is missing.
+
+ps, pgrep and pkill fill struct procpid from process_list() and keep
+processes in a list of dirtree nodes as get_ps() leaves them, so the
+rest of ps.c works unchanged; threads aren't listed. Owners' names that
+the user database doesn't list (on Windows, everyone but the current
+user) are shown from what process_list() gives. names_to_pid(), for
+pidof and killall, matches a process's file name or argv[0], and on
+Windows its file name without ".exe" in any case. pwdx asks
+process_cwd().
+
+diff --git a/lib/lib.c b/lib/lib.c
+index 1bfed02..ae46a38 100644
+--- a/lib/lib.c
++++ b/lib/lib.c
+@@ -1114,13 +1114,57 @@ error:
+ }
+ 
+ // Execute a callback for each PID that matches a process name from a list.
++#ifdef __COSMOPOLITAN__
++#include <cosmo.h>
++#include "process.h"
++
++struct names_to_pid_args {
++  char **names;
++  int (*callback)(pid_t pid, char *name);
++};
++
++// Whether a process runs name: its file name, its argv[0]'s, or on Windows
++// its file name without ".exe", in any case, as Windows names files.
++static int process_runs(struct process_info *info, char *name)
++{
++  char *bb = getbasename(name), *argv0 = info->cmdline;
++  size_t len = strlen(bb);
++
++  if (!strcmp(bb, info->name)) return 1;
++  if (argv0 && !strcmp(bb, getbasename(argv0))) return 1;
++
++  return IsWindows() && !strncasecmp(bb, info->name, len)
++    && !strcasecmp(info->name+len, ".exe");
++}
++
++// process_list() callback for names_to_pid() where /proc is missing.
++static int names_to_pid_process(struct process_info *info, void *arg)
++{
++  struct names_to_pid_args *a = arg;
++  char **cur;
++
++  for (cur = a->names; *cur; cur++)
++    if (process_runs(info, *cur) && a->callback(info->pid, *cur)) return 1;
++
++  return 0;
++}
++#endif
++
+ void names_to_pid(char **names, int (*callback)(pid_t pid, char *name),
+     int scripts)
+ {
+   DIR *dp;
+   struct dirent *entry;
+ 
+-  if (!(dp = opendir("/proc"))) perror_exit("no /proc");
++  if (!(dp = opendir("/proc"))) {
++#ifdef __COSMOPOLITAN__
++    // Systems without /proc list processes through JumpBox's process/.
++    struct names_to_pid_args a = {.names = names, .callback = callback};
++
++    if (!process_list(names_to_pid_process, &a)) return;
++#endif
++    perror_exit("no /proc");
++  }
+ 
+   while ((entry = readdir(dp))) {
+     unsigned u = atoi(entry->d_name);
+diff --git a/toys/other/pwdx.c b/toys/other/pwdx.c
+index 9875af9..fbbb714 100644
+--- a/toys/other/pwdx.c
++++ b/toys/other/pwdx.c
+@@ -14,6 +14,9 @@ config PWDX
+ */
+ 
+ #include "toys.h"
++#ifdef __COSMOPOLITAN__
++#include "process.h"
++#endif
+ 
+ void pwdx_main(void)
+ {
+@@ -23,7 +26,13 @@ void pwdx_main(void)
+     char *path = toybuf;
+ 
+     sprintf(toybuf, "/proc/%d/cwd", atoi(*optargs));
+-    if (!readlink0(path, toybuf, sizeof(toybuf))) {
++    if (!readlink0(path, toybuf, sizeof(toybuf))
++#ifdef __COSMOPOLITAN__
++        // Systems without /proc ask JumpBox's process/.
++        && (!access("/proc/self", F_OK)
++          || process_cwd(atoi(*optargs), toybuf, sizeof(toybuf)))
++#endif
++        ) {
+       path = strerror(errno);
+       toys.exitval = 1;
+     }
+diff --git a/toys/posix/ps.c b/toys/posix/ps.c
+index 582f76c..36cc99f 100644
+--- a/toys/posix/ps.c
++++ b/toys/posix/ps.c
+@@ -505,6 +505,40 @@ static int ps_match_process(long long *slot)
+   return 1;
+ }
+ 
++#ifdef __COSMOPOLITAN__
++#include "process.h"
++
++// Owners' names from process_list() for uids the user database doesn't
++// list, as on Windows, where it lists only the current user.
++struct ps_user {
++  struct ps_user *next;
++  long long uid;
++  char name[];
++};
++static struct ps_user *ps_users;
++
++static void ps_remember_user(long long uid, char *name)
++{
++  struct ps_user *u;
++
++  for (u = ps_users; u; u = u->next) if (u->uid == uid) return;
++  u = xmalloc(sizeof(*u)+strlen(name)+1);
++  u->uid = uid;
++  strcpy(u->name, name);
++  u->next = ps_users;
++  ps_users = u;
++}
++
++static char *ps_user_name(long long uid)
++{
++  struct ps_user *u;
++
++  for (u = ps_users; u; u = u->next) if (u->uid == uid) return u->name;
++
++  return 0;
++}
++#endif
++
+ // Generate display string (260 bytes at end of toybuf) from struct ofield
+ static char *string_field(struct procpid *tb, struct ofields *field)
+ {
+@@ -553,6 +587,9 @@ static char *string_field(struct procpid *tb, struct ofields *field)
+         struct passwd *pw = bufgetpwuid(ll);
+ 
+         if (pw) out = pw->pw_name;
++#ifdef __COSMOPOLITAN__
++        else if ((s = ps_user_name(ll))) out = s;
++#endif
+       }
+     }
+ 
+@@ -1023,6 +1060,116 @@ static int get_ps(struct dirtree *new)
+   return DIRTREE_SAVE;
+ }
+ 
++#ifdef __COSMOPOLITAN__
++// Where /proc is missing, struct procpid is filled from process_list() in
++// JumpBox's process/, and kept processes go in a list of dirtree nodes as
++// get_ps() leaves them, so the rest of ps works unchanged. Threads aren't
++// listed: each process is one line.
++
++// Append s to the strings after struct procpid, keeping the 260 bytes at the
++// end of toybuf that string_field() needs. Returns the end of s.
++static char *ps_append_string(char *buf, char *s, size_t len)
++{
++  size_t room = sizeof(toybuf)-260-(buf-toybuf)-1;
++
++  if (len > room) len = room;
++  memcpy(buf, s, len);
++  buf[len] = 0;
++
++  return buf+len;
++}
++
++// process_list() callback: fill toybuf as get_ps() does, then show or keep.
++static int ps_fill_process(struct process_info *info, void *arg)
++{
++  struct dirtree ***tail = arg, *node;
++  struct procpid *tb = (void *)toybuf;
++  long long *slot = tb->slot;
++  long page = sysconf(_SC_PAGESIZE);
++  char *buf = tb->str, *argv0 = info->cmdline ? : info->name, *s;
++  size_t argv0len = strlen(argv0), i;
++  struct sysinfo si;
++
++  memset(tb, 0, sizeof(*tb));
++  slot[SLOT_pid] = slot[SLOT_tid] = info->pid;
++  slot[SLOT_ppid] = info->ppid;
++  slot[SLOT_uid] = slot[SLOT_ruid] = info->uid;
++  slot[SLOT_nice] = info->nice;
++  slot[SLOT_numthreads] = slot[SLOT_tcount] = info->threads;
++  // TIME and TIME+ use user and system time together, as get_ps() does.
++  slot[SLOT_utime] = slot[SLOT_utime2]
++    = (info->utime+info->stime)*TT.ticks/1000;
++  slot[SLOT_stime] = info->stime*TT.ticks/1000;
++  slot[SLOT_vsize] = info->vsize;
++  slot[SLOT_vsz] = info->vsize/page;
++  slot[SLOT_rss] = info->rss/page;
++  tb->state = info->state;
++  if (*info->user) ps_remember_user(info->uid, info->user);
++  if (TT.match_process && !TT.match_process(slot)) return 0;
++
++  sysinfo(&si);
++  slot[SLOT_uptime] = si.uptime;
++  slot[SLOT_totalram] = si.totalram;
++  // starttime counts ticks from boot; a start before boot (a clock change)
++  // shows as at boot.
++  if (info->start > time(0)-si.uptime)
++    slot[SLOT_starttime] = (info->start-(time(0)-si.uptime))*TT.ticks;
++  slot[SLOT_upticks] = slot[SLOT_uptime]*TT.ticks - slot[SLOT_starttime];
++
++  // CMD, then TTY, WCHAN, LABEL, COMMAND, CMDLINE and NAME, as get_ps()
++  // stores them; the command line's NULs become spaces after argv[0].
++  buf = ps_append_string(buf, info->name, strlen(info->name))+1;
++  tb->offset[0] = buf-tb->str;
++  buf = ps_append_string(buf, "?", 1)+1;
++  tb->offset[1] = buf-tb->str;
++  *buf++ = 0;
++  tb->offset[2] = buf-tb->str;
++  *buf++ = 0;
++  // COMMAND: the executable, as /proc's exe gives it on Linux.
++  tb->offset[3] = buf-tb->str;
++  buf = ps_append_string(buf, info->name, strlen(info->name))+1;
++  tb->offset[4] = buf-tb->str;
++  s = buf;
++  buf = ps_append_string(buf, info->cmdline ? : info->name,
++    info->cmdline ? info->cmdline_len : argv0len);
++  for (i = 0; s+i < buf; i++) if (!s[i]) s[i] = ' ';
++  slot[SLOT_argv0len] = argv0len < (size_t)(buf-s) ? argv0len : buf-s;
++  buf++;
++  tb->offset[5] = buf-tb->str;
++  buf = ps_append_string(buf, getbasename(argv0), strlen(getbasename(argv0)))+1;
++
++  TT.kcount++;
++  if (TT.show_process) {
++    TT.show_process(tb);
++
++    return 0;
++  }
++  node = xzalloc(sizeof(*node));
++  node->extra = (long)xmemdup(toybuf, buf-toybuf);
++  **tail = node;
++  *tail = &node->next;
++
++  return 0;
++}
++#endif
++
++// Read every process with callback: from /proc, or where /proc is missing
++// from JumpBox's process/.
++static struct dirtree *ps_read_processes(int (*callback)(struct dirtree *))
++{
++#ifdef __COSMOPOLITAN__
++  if (access("/proc/self/stat", R_OK)) {
++    struct dirtree *root = xzalloc(sizeof(*root)), **tail = &root->child;
++
++    if (process_list(ps_fill_process, &tail)) perror_exit("process list");
++
++    return root;
++  }
++#endif
++
++  return dirtree_flagread("/proc", DIRTREE_SHUTUP|DIRTREE_PROC, callback);
++}
++
+ // wrapper for get_ps() that also collects threads under each processes
+ static int get_threads(struct dirtree *new)
+ {
+@@ -1399,8 +1546,7 @@ void ps_main(void)
+     printf("%.*s\n", TT.width, toybuf);
+   if (!(FLAG(k)||FLAG(M))) TT.show_process = show_ps;
+   TT.match_process = ps_match_process;
+-  dt = dirtree_flagread("/proc", DIRTREE_SHUTUP|DIRTREE_PROC,
+-    (FLAG(T) || (TT.bits&(_PS_TID|_PS_TCNT)))
++  dt = ps_read_processes((FLAG(T) || (TT.bits&(_PS_TID|_PS_TCNT)))
+       ? get_threads : get_ps);
+ 
+   if ((dt != DIRTREE_ABORTVAL) && (FLAG(k)||FLAG(M))) {
+@@ -1981,7 +2127,7 @@ void pgrep_main(void)
+   // pgrep should return failure if there are no matches.
+   toys.exitval = 1;
+ 
+-  dirtree_flagread("/proc", DIRTREE_SHUTUP|DIRTREE_PROC, get_ps);
++  ps_read_processes(get_ps);
+   if (FLAG(c)) printf("%d\n", TT.sortpos);
+   if (TT.pgrep.snapshot) {
+     do_pgk(TT.pgrep.snapshot);

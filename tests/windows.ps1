@@ -82,6 +82,18 @@ Check 'getconf' (Timed 30 $T 'getconf PAGESIZE') '4096'
 Check 'w' ((Timed 30 $T 'w').Substring(0, 4)) 'USER'
 # The mount table, which Cosmopolitan builds with one line per drive.
 Check 'df' ((Timed 30 $T 'df') -match '(?m)^C:\s.*\s/c$') $true
+# Processes, from JumpBox's process backend: a copy named sleep.exe runs
+# toybox's sleep.
+Copy-Item $T "$work\sleep.exe" -Force
+$sleep = Start-Process "$work\sleep.exe" -ArgumentList '60' -NoNewWindow -PassThru
+Start-Sleep 2
+Check 'ps-system' ((Timed 30 $T 'ps -A -o pid=,comm=') -match '(?m)^\s*4\s+System\s*$') $true
+Check 'ps-pid' ((Timed 30 $T "ps -o pid= -p $($sleep.Id)").Trim()) "$($sleep.Id)"
+Check 'pidof' (Timed 30 $T 'pidof sleep') "$($sleep.Id)"
+Check 'pgrep' (Timed 30 $T 'pgrep -l sleep') "$($sleep.Id) sleep.exe"
+Check 'ps-user' ((Timed 30 $T "ps -o user= -p $($sleep.Id)").Trim()) $env:USERNAME
+$null = Timed 30 $T 'killall sleep'
+Check 'killall' $sleep.WaitForExit(10000) 'True'
 $env:PATH = "$work;$env:PATH"
 [IO.File]::WriteAllText("$work\words", "a`nb`n")
 Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'

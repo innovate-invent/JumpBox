@@ -51,5 +51,7 @@ check w "$($T w 2>&1 | head -1 | cut -c1-4)" USER
 # The mount table, which Cosmopolitan builds from getfsstat() on macOS.
 check df "$($T df / 2>&1 | tail -1 | awk '{print $NF}')" /
 check df-all "$($T df 2>&1 | grep -c ' /$')" 1
+# Processes: no backend on macOS yet, so ps refuses.
+check ps-refused "$($T ps 2>&1 | grep -c 'not implemented')" 1
 echo "$failures failed"
 [ "$failures" = 0 ]

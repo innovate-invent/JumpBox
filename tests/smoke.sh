@@ -33,6 +33,14 @@ t getconf-cs "$T getconf PATH | grep -c /bin" 1
 t w "$T w | head -1 | cut -c1-4" USER
 t df "$T df / | tail -1 | awk '{print \$NF}'" /
 t df-all "$T df | wc -l" "$(df | wc -l)"
+# Processes, from /proc on Linux.
+sleep 60 & S=$!
+t ps "$T ps -o pid= -p $S | tr -d ' '" $S
+t pidof "$T pidof sleep | grep -cw $S" 1
+t pgrep "$T pgrep -x sleep | grep -cx $S" 1
+t pwdx "$T pwdx $$" "$$: $PWD"
+# A killed child stays a zombie until waited for, so wait here, not in t.
+$T killall sleep; wait $S; t killall "echo $?" 143
 t xargs "echo a b | $T xargs -n1 echo | wc -l" 2
 t date "$T date -u -d @0 +%Y" 1970
 t mv "$T mv e g && ls -d g" g

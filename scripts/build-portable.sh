@@ -20,6 +20,9 @@ if [ "$DROPBEAR" = 1 ]; then
   export CFLAGS="$CFLAGS -DJUMPBOX_DROPBEAR=1 -DJUMPBOX_LINK=1 -I/src/link" \
     LDFLAGS="$LDFLAGS /tmp/dropbear-obj/dropbear.o /tmp/link-obj/link.o"
 fi
+# The process backend, for ps and its relatives where /proc is missing.
+/src/scripts/build-process.sh /tmp/process-obj
+export CFLAGS="$CFLAGS -I/src/process" LDFLAGS="$LDFLAGS /tmp/process-obj/process.o"
 KCONFIG_ALLCONFIG=/src/config/portable.config scripts/genconfig.sh -n > /dev/null
 OUTNAME=toybox.com CPUS=$(($(nproc) - 1)) scripts/make.sh
 
