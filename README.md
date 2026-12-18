@@ -135,6 +135,7 @@ The file's name must start with `toybox` (or name a command), since that is how 
 - A first start on Linux needs a shell, `dd`, `gzip`, `mkdir`, `chmod` and `mv`. On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
+- `df` lists mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported.
 
 ## Licence
 

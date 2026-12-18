@@ -48,5 +48,8 @@ check uptime "$($T uptime 2>&1 | grep -c ' up .*load average')" 1
 check free "$($T free 2>&1 | grep -c '^Mem:')" 1
 check getconf "$($T getconf PAGESIZE 2>&1)" "$(getconf PAGESIZE)"
 check w "$($T w 2>&1 | head -1 | cut -c1-4)" USER
+# The mount table, which Cosmopolitan builds from getfsstat() on macOS.
+check df "$($T df / 2>&1 | tail -1 | awk '{print $NF}')" /
+check df-all "$($T df 2>&1 | grep -c ' /$')" 1
 echo "$failures failed"
 [ "$failures" = 0 ]

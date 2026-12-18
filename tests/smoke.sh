@@ -31,6 +31,8 @@ t free "$T free | grep -c '^Mem:'" 1
 t getconf "$T getconf PAGESIZE" "$(getconf PAGESIZE)"
 t getconf-cs "$T getconf PATH | grep -c /bin" 1
 t w "$T w | head -1 | cut -c1-4" USER
+t df "$T df / | tail -1 | awk '{print \$NF}'" /
+t df-all "$T df | wc -l" "$(df | wc -l)"
 t xargs "echo a b | $T xargs -n1 echo | wc -l" 2
 t date "$T date -u -d @0 +%Y" 1970
 t mv "$T mv e g && ls -d g" g

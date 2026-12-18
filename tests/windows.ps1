@@ -80,6 +80,8 @@ Check 'uptime' ((Timed 30 $T 'uptime') -match ' up .*load average') $true
 Check 'free' ((Timed 30 $T 'free') -match '(?m)^Mem:') $true
 Check 'getconf' (Timed 30 $T 'getconf PAGESIZE') '4096'
 Check 'w' ((Timed 30 $T 'w').Substring(0, 4)) 'USER'
+# The mount table, which Cosmopolitan builds with one line per drive.
+Check 'df' ((Timed 30 $T 'df') -match '(?m)^C:\s.*\s/c$') $true
 $env:PATH = "$work;$env:PATH"
 [IO.File]::WriteAllText("$work\words", "a`nb`n")
 Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'
