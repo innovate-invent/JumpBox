@@ -51,6 +51,16 @@ check w "$($T w 2>&1 | head -1 | cut -c1-4)" USER
 # The mount table, which Cosmopolitan builds from getfsstat() on macOS.
 check df "$($T df / 2>&1 | tail -1 | awk '{print $NF}')" /
 check df-all "$($T df 2>&1 | grep -c ' /$')" 1
+# When df can't find the root, show the mount table and each mount's device
+# number as toybox and the system see them, to tell the two apart.
+if ! $T df 2>&1 | grep -q ' /$'; then
+  echo "--- toybox df -a"; $T df -a 2>&1
+  echo "--- system df -a"; df -a 2>&1
+  echo "--- devices (toybox stat, system stat)"
+  for m in / /System/Volumes/Data; do
+    echo "$m $($T stat -c '%d %D' "$m" 2>&1) $(stat -f '%d %r' "$m" 2>&1)"
+  done
+fi
 # Processes: no backend on macOS yet, so ps refuses.
 check ps-refused "$($T ps 2>&1 | grep -c 'not implemented')" 1
 echo "$failures failed"

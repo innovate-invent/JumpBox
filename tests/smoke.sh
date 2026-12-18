@@ -32,7 +32,9 @@ t getconf "$T getconf PAGESIZE" "$(getconf PAGESIZE)"
 t getconf-cs "$T getconf PATH | grep -c /bin" 1
 t w "$T w | head -1 | cut -c1-4" USER
 t df "$T df / | tail -1 | awk '{print \$NF}'" /
-t df-all "$T df | wc -l" "$(df | wc -l)"
+# toybox and coreutils hide different pseudo filesystems, so count only the
+# root filesystem's row rather than comparing the two listings.
+t df-all "$T df | awk '\$NF == \"/\"' | wc -l" 1
 # Processes, from /proc on Linux.
 sleep 60 & S=$!
 t ps "$T ps -o pid= -p $S | tr -d ' '" $S
