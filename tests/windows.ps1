@@ -293,6 +293,9 @@ function Files-Ssh($command, $stdin) {
 Check 'files-command' (Files-Ssh 'echo hi') 'hi'
 Check 'files-exits' $script:agentExited 'True'
 Check 'files-input' (Files-Ssh "$work\jumpbox.exe sha256sum" $big) $sum
+# With only one channel, failing to connect ends the agent, and it says why.
+$out = Timed 30 $T "agent -k $unixWork/akeys -c 127.0.0.1:1"
+Check 'connect-refused' ($out -match 'Connection refused') 'True'
 # Several channels: one that fails, a listening port, and with -a a file pair
 # beside the program.
 Check 'several-listen' (Agent-Ssh '-c 127.0.0.1:1' $me 'echo hi') 'hi'

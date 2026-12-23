@@ -11,7 +11,7 @@ cd "$(mktemp -d)" && cd "$(pwd -P)"
 cp "$ape" jumpbox; T="$PWD/jumpbox"
 sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
 failures=0
-t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; sed 's/^/  agent: /' agent.log; failures=$((failures + 1)); fi; }
+t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$r] want [$3]"; sed 's/^/  agent: /' agent.log; sed 's/^/  bridge: /' bridge.log; failures=$((failures + 1)); fi; }
 sum(){ if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi | cut -c1-64; }
 # macOS has no timeout command.
 limit(){ perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -36,7 +36,10 @@ ssh-keygen -q -t ed25519 -N '' -f key
 mkdir keys; cp key.pub keys/authorized_keys
 # The pair is named as the agent finds it by itself.
 IN=jumpbox.to-agent OUT=jumpbox.from-agent
-S="limit 60 ssh -i key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ProxyCommand='$T relay -o timeout=15 -r $OUT -w $IN 2>>relay.log' $(id -un)@volume"
+# The device's own copies, which relay uses. Not beside the program, where
+# agent -a would find them and answer relay without the volume.
+mkdir device
+S="limit 60 ssh -i key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ProxyCommand='$T relay -o timeout=15 -r device/$OUT -w device/$IN 2>>relay.log' $(id -un)@volume"
 head -c 200000 /dev/urandom > small
 
 # A new pair of files, the device's side running, and the agent, started by
@@ -44,17 +47,17 @@ head -c 200000 /dev/urandom > small
 session(){
   mount_volume
   # A header and the default 64 slots.
-  for f in $IN $OUT; do python3 "$tests/volume-bridge.py" fill mnt/$f 65; cp mnt/$f $f; done
+  for f in $IN $OUT; do python3 "$tests/volume-bridge.py" fill mnt/$f 65; cp mnt/$f device/$f; done
   unmount_volume; mount_volume
   # An earlier reader leaves the files cached.
   cat mnt/$IN mnt/$OUT > /dev/null
-  python3 "$tests/volume-bridge.py" run vol.img $OUT $IN > bridge.log 2>&1 & B=$!
+  python3 "$tests/volume-bridge.py" run vol.img device/$OUT device/$IN > bridge.log 2>&1 & B=$!
   for i in $(seq 50); do grep -q ready bridge.log && break; sleep 0.1; done
   "$@" -o timeout=15 -k keys 2>agent.log & A=$!
   # Let the agent read relay's file before relay writes it.
   sleep 1
 }
-finish(){ kill $A 2>/dev/null; wait $A; kill $B; wait $B 2>/dev/null; unmount_volume; }
+finish(){ kill $A 2>/dev/null; wait $A; kill $B || sed 's/^/  bridge ended early: /' bridge.log; wait $B 2>/dev/null; unmount_volume; }
 
 NAMED="-r mnt/$IN -w mnt/$OUT"
 session $T agent $NAMED; t volume-command "$S echo hi" hi; finish
