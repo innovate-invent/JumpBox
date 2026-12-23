@@ -66,7 +66,7 @@ fi
 # Processes, which JumpBox's process backend lists on macOS.
 /bin/sleep 300 & S=$!
 check ps "$($T ps -o pid= -p $S 2>&1 | tr -d ' ')" $S
-check ps-args "$($T ps -o args= -p $S 2>&1 | sed 's/ *$//')" "/bin/sleep 300"
+check ps-cmdline "$($T ps -o cmdline= -p $S 2>&1 | sed 's/ *$//')" "/bin/sleep 300"
 check ps-ppid "$($T ps -o ppid= -p $S 2>&1 | tr -d ' ')" $$
 check ps-user "$($T ps -o user= -p $S 2>&1 | tr -d ' ')" "$(id -un)"
 # proc_info's sizes, as a raw system call: a sleep has some memory resident.
