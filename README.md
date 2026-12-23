@@ -136,7 +136,7 @@ The file's name must start with `toybox` (or name a command), since that is how 
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
 - `df` lists mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported.
-- `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux and Windows; elsewhere they refuse. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, `pwdx` refuses, and `ps -u` and `pgrep -u` know only the current user's name, spelled as `USER` has it. `top` is Linux-only.
+- `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux, macOS and Windows; elsewhere they refuse. On macOS only root sees other users' command lines, sizes, CPU times and working directories (`pwdx`), and users other than root and the current one show as numbers. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, `pwdx` refuses, and `ps -u` and `pgrep -u` know only the current user's name, spelled as `USER` has it. `top` is Linux-only.
 
 ## Licence
 

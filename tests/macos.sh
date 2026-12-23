@@ -63,7 +63,22 @@ if ! $T df 2>&1 | grep -q ' /$'; then
     echo "$m $($T stat -c '%d %D' "$m" 2>&1) $(stat -f '%d %r' "$m" 2>&1) fsid $($T stat -fc %i "$m" 2>&1)"
   done
 fi
-# Processes: no backend on macOS yet, so ps refuses.
-check ps-refused "$($T ps 2>&1 | grep -c 'not implemented')" 1
+# Processes, which JumpBox's process backend lists on macOS.
+/bin/sleep 300 & S=$!
+check ps "$($T ps -o pid= -p $S 2>&1 | tr -d ' ')" $S
+check ps-args "$($T ps -o args= -p $S 2>&1 | sed 's/ *$//')" "/bin/sleep 300"
+check ps-ppid "$($T ps -o ppid= -p $S 2>&1 | tr -d ' ')" $$
+check ps-user "$($T ps -o user= -p $S 2>&1 | tr -d ' ')" "$(id -un)"
+# proc_info's sizes, as a raw system call: a sleep has some memory resident.
+check ps-rss "$($T ps -o rss= -p $S 2>&1 | awk '{print ($1 > 0)}')" 1
+# Time units: a shell that spins for 3 s shows 1 to 4 s of CPU.
+bash -c 'while :; do :; done' & B=$!; sleep 3
+ours=$($T ps -o time= -p $B 2>&1 | awk -F: '{print $NF+0}'); kill $B
+check ps-time "$(awk -v t="$ours" 'BEGIN {print (t >= 1 && t <= 4)}')" 1
+check ps-all "$($T ps -A -o pid=,comm= 2>&1 | grep -c '^ *1 launchd')" 1
+check pidof "$($T pidof sleep 2>&1 | grep -cw $S)" 1
+check pgrep "$($T pgrep sleep 2>&1 | grep -cx $S)" 1
+check pwdx "$($T pwdx $S 2>&1)" "$S: $(pwd -P)"
+$T killall sleep; wait $S; check killall "$?" 143
 echo "$failures failed"
 [ "$failures" = 0 ]

@@ -11,9 +11,9 @@
 struct process_info {
   pid_t pid, ppid;
   uid_t uid;
-  // Owner's account name, "?" if it can't be read, or empty where the user
-  // database lists every owner; for systems whose database doesn't
-  // (Windows).
+  // Owner's account name or "?" if it can't be read, on systems whose user
+  // database can't name other users from their uid (Windows). Empty
+  // elsewhere: look uid up.
   char user[PROCESS_USER_MAX];
   char state;                 // R running, S sleeping, Z zombie, ... or ?
   int nice;
