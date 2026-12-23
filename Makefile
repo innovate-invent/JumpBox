@@ -89,7 +89,7 @@ suites: test-image portable
 
 test-aarch64: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/aarch64.sh
-	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh /out/toybox.com qemu-aarch64 /opt/cosmocc/bin/ape-aarch64.elf)
+	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh /out/jumpbox.com qemu-aarch64 /opt/cosmocc/bin/ape-aarch64.elf)
 
 downloads/$(DROPBEAR_TAR):
 	mkdir -p downloads

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs on an Apple Silicon Mac: start the APE with no C compiler on PATH.
-# Usage: macos.sh DIR, where DIR holds toybox.com, ape-m1 and ape-m1.c.
+# Usage: macos.sh DIR, where DIR holds jumpbox.com, ape-m1 and ape-m1.c.
 out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 failures=0
@@ -8,7 +8,7 @@ check() {
   if [ "$2" = "$3" ]; then echo "ok $1"; else echo "FAIL $1: got [$2] want [$3]"; failures=$((failures + 1)); fi
 }
 sw_vers; uname -m; csrutil status; shasum -a 256 "$out"/*
-chmod 755 "$out/toybox.com" "$out/ape-m1"
+chmod 755 "$out/jumpbox.com" "$out/ape-m1"
 mkdir "$work/bin"
 for c in sh bash dd gzip mkdir chmod mv uname cat; do ln -s "$(command -v $c)" "$work/bin/$c"; done
 # Run with a bare environment: $1 is the home directory, the rest the command.
@@ -18,19 +18,19 @@ check no-cc "$(bare "$work/h0" sh -c 'type cc >/dev/null 2>&1 && echo yes || ech
 codesign -dvv "$out/ape-m1" 2>&1
 check loader-signature "$(codesign -v "$out/ape-m1" 2>&1 && echo valid)" valid
 # The loader on its own, then compiled here by Apple's clang for comparison.
-check zig-loader "$(bare "$work/h1" "$out/ape-m1" "$out/toybox.com" echo hi)" hi
+check zig-loader "$(bare "$work/h1" "$out/ape-m1" "$out/jumpbox.com" echo hi)" hi
 cc -w -O -o "$work/apple-m1" "$out/ape-m1.c"
-check apple-loader "$(bare "$work/h2" "$work/apple-m1" "$out/toybox.com" echo hi)" hi
+check apple-loader "$(bare "$work/h2" "$work/apple-m1" "$out/jumpbox.com" echo hi)" hi
 # The whole file, extracting its loader.
-for s in sh bash; do check "start-$s" "$(bare "$work/h-$s" $s "$out/toybox.com" echo hi)" hi; done
-check direct "$(bare "$work/h3" bash -c '"$0" echo hi' "$out/toybox.com")" hi
-check cached "$(bare "$work/h3" bash -c '"$0" echo again' "$out/toybox.com")" again
-check direct-zsh "$(bare "$work/h4" /bin/zsh -c '"$0" echo hi' "$out/toybox.com")" hi
+for s in sh bash; do check "start-$s" "$(bare "$work/h-$s" $s "$out/jumpbox.com" echo hi)" hi; done
+check direct "$(bare "$work/h3" bash -c '"$0" echo hi' "$out/jumpbox.com")" hi
+check cached "$(bare "$work/h3" bash -c '"$0" echo again' "$out/jumpbox.com")" again
+check direct-zsh "$(bare "$work/h4" /bin/zsh -c '"$0" echo hi' "$out/jumpbox.com")" hi
 cmp "$work/h3/.ape-1.10" "$out/ape-m1"; check extracted "$?" 0
 # As a browser download would be.
-cp "$out/toybox.com" "$work/toybox"; xattr -w com.apple.quarantine '0081;00000000;Test;' "$work/toybox"
-check quarantined "$(bare "$work/h5" bash "$work/toybox" echo hi)" hi
-T="$work/h3/.ape-1.10 $out/toybox.com"
+cp "$out/jumpbox.com" "$work/jumpbox"; xattr -w com.apple.quarantine '0081;00000000;Test;' "$work/jumpbox"
+check quarantined "$(bare "$work/h5" bash "$work/jumpbox" echo hi)" hi
+T="$work/h3/.ape-1.10 $out/jumpbox.com"
 check sha256 "$($T sha256sum "$out/ape-m1.c" | cut -c1-64)" "$(shasum -a 256 "$out/ape-m1.c" | cut -c1-64)"
 check timezone "$(TZ=Europe/Berlin $T date -d @0 +%Z 2>&1)" CET
 cd "$work"; check mkfifo "$($T mkfifo pp 2>&1; [ -p pp ] && echo fifo)" fifo
@@ -56,9 +56,9 @@ check df-data "$($T df /System/Volumes/Data 2>&1 | tail -1 | awk '{print $NF}')"
 # When df can't find the root, show the mount table and each mount's device
 # number and filesystem ID, to tell the two apart.
 if ! $T df 2>&1 | grep -q ' /$'; then
-  echo "--- toybox df -a"; $T df -a 2>&1
+  echo "--- jumpbox df -a"; $T df -a 2>&1
   echo "--- system df -a"; df -a 2>&1
-  echo "--- devices (toybox stat, system stat)"
+  echo "--- devices (jumpbox stat, system stat)"
   for m in / /System/Volumes/Data; do
     echo "$m $($T stat -c '%d %D' "$m" 2>&1) $(stat -f '%d %r' "$m" 2>&1) fsid $($T stat -fc %i "$m" 2>&1)"
   done

@@ -45,31 +45,44 @@ GLOBALS(
 #include "channel.h"
 #include "linklayer.h"
 
-// Open the serial device tty, or the file pair read_file and write_file,
-// with the link-layer settings in opts. Shared with the agent command.
-void relay_channel_open(struct channel *ch, struct linklayer_options *o,
-  char *tty, long baud, char *read_file, char *write_file,
-  struct arg_list *opts)
+// Fill o with the link-layer settings in opts, or exit. This and
+// relay_channel_open() are shared with the agent command.
+void relay_options(struct linklayer_options *o, struct arg_list *opts)
 {
   linklayer_options_init(o);
   for (; opts; opts = opts->next)
     if (linklayer_options_set(o, opts->arg)) error_exit("bad -o '%s'", opts->arg);
-  if (tty) {
-    if (channel_serial_open(ch, tty, baud ? baud : CHANNEL_SERIAL_BAUD, o->poll))
-      perror_exit("%s", tty);
-  } else if (!read_file || !write_file) error_exit("-r and -w go together");
-  else if (channel_files_open(ch, read_file, write_file, o->slots,
-    o->slot_size, o->poll)) perror_exit("%s", write_file);
+}
+
+// Open the serial device tty, or if 0 the file pair read_file and write_file.
+// Returns 0, or -1 with errno set.
+int relay_channel_open(struct channel *ch, struct linklayer_options *o,
+  char *tty, long baud, char *read_file, char *write_file)
+{
+  if (tty) return channel_serial_open(ch, tty, baud ? baud : CHANNEL_SERIAL_BAUD,
+    o->poll);
+  if (channel_files_open(ch, read_file, write_file, o->slots, o->slot_size,
+    o->poll)) return -1;
+  if (ch->cached)
+    error_msg("%s: file pair is cached: changes made by another device may not be seen",
+      write_file);
+
+  return 0;
 }
 
 void relay_main(void)
 {
   struct linklayer_options o;
   struct channel ch;
+  struct link *l;
   uint32_t conv;
 
   if (!TT.t && !TT.r && !TT.w) help_exit("needs -t, or -r and -w");
-  relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w, TT.o);
+  if (!TT.t && (!TT.r || !TT.w)) error_exit("-r and -w go together");
+  relay_options(&o, TT.o);
+  if (relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w))
+    perror_exit("%s", TT.t ? : TT.w);
+  if (!(l = linklayer_open(&ch, &o))) perror_exit("link");
   // ssh sends its ProxyCommand SIGHUP as it exits (kill_proxy_command() in
   // OpenSSH's sshconnect.c). Carry on instead, to see standard input close
   // and tell the agent the session is over, so it exits too.
@@ -79,7 +92,7 @@ void relay_main(void)
   do {
     if (getrandom(&conv, sizeof(conv), 0) != sizeof(conv)) perror_exit("getrandom");
   } while (!conv);
-  if (linklayer_relay(&ch, &o, conv, 0, 1)) perror_exit("link");
+  if (linklayer_relay(l, conv, 0, 1)) perror_exit("link");
   ch.ops->close(&ch);
 }
 #else

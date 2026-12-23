@@ -1,16 +1,16 @@
 # Serve SSH sessions with the agent over each channel and check them with
 # OpenSSH's client, on Linux (the test container) or macOS.
-# Usage: ssh.sh [APE [LAUNCHER...]]. APE defaults to /out/toybox.com, built
+# Usage: ssh.sh [APE [LAUNCHER...]]. APE defaults to /out/jumpbox.com, built
 # with DROPBEAR=1; LAUNCHER, such as `qemu-aarch64 ape-aarch64.elf`, runs it.
 tests=$(cd "$(dirname "$0")" && pwd)
-ape=$(cd "$(dirname "${1:-/out/toybox.com}")" && pwd)/$(basename "${1:-/out/toybox.com}")
+ape=$(cd "$(dirname "${1:-/out/jumpbox.com}")" && pwd)/$(basename "${1:-/out/jumpbox.com}")
 shift
 # The launcher is named by full path: some checks clear PATH before it runs.
 launch=; [ $# -gt 0 ] && { launch="$(command -v "$1") ${*:2} "; }
 # The agent reports its directory with symbolic links resolved (macOS's
 # temporary directories are under one), so work under the resolved path.
 cd "$(mktemp -d)" && cd "$(pwd -P)"
-cp "$ape" toybox; T="$launch$PWD/toybox"
+cp "$ape" jumpbox; T="$launch$PWD/jumpbox"
 echo "machine: $($T uname -sm)"
 failures=0
 # A failure shows what the agent logged since the check started.
@@ -46,14 +46,14 @@ t tcp-command "$S -p $PORT $USER@127.0.0.1 echo hi" hi
 listen $T agent -k keys
 t tcp-exit-status "$S -p $PORT $USER@127.0.0.1 exit 7; echo \$?" 7
 listen $T agent -k keys
-t tcp-input "$S -p $PORT $USER@127.0.0.1 toybox sha256sum < big | cut -c1-64" "$(sum big)"
+t tcp-input "$S -p $PORT $USER@127.0.0.1 jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
 listen $T agent -k keys
 t tcp-wrong-key "ssh -i other $O -p $PORT $USER@127.0.0.1 echo hi >/dev/null 2>&1; echo \$?" 255
 wait
 
 P="-o ProxyCommand='$T agent -k keys 2>>agent.log'"
 t stdio-command "$S $P $USER@stdio echo hi" hi
-t stdio-input "$S $P $USER@stdio toybox sha256sum < big | cut -c1-64" "$(sum big)"
+t stdio-input "$S $P $USER@stdio jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
 t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c ." 0
 
 # Terminals: -tt asks for one with no terminal here. Output comes through
@@ -62,7 +62,7 @@ t stdio-agent-exits "$S $P $USER@stdio true; pgrep -f 'agent -k keys' | grep -c 
 nocr(){ tr -d '\r'; }
 # The terminal's name differs by system (/dev/pts/0, /dev/ttys001); toybox's
 # tty checks Cosmopolitan's ttyname() gives it, not /dev/tty.
-t term-command "TERM=xterm-256color $S -tt $P $USER@term 'toybox tty | grep -c \"^/dev/.*[0-9]\\\$\"; echo \$TERM' </dev/null | nocr" "$(printf '1\nxterm-256color')"
+t term-command "TERM=xterm-256color $S -tt $P $USER@term 'jumpbox tty | grep -c \"^/dev/.*[0-9]\\\$\"; echo \$TERM' </dev/null | nocr" "$(printf '1\nxterm-256color')"
 # Input that ends before the command has written anything leaves its
 # output to come through the terminal.
 t term-input-ends "$S -tt $P $USER@term 'sleep 1; echo late' </dev/null | nocr" late
@@ -77,11 +77,11 @@ t dial-out "( for i in \$(seq 50); do $T agent -k keys -c 127.0.0.1:$PORT 2>>age
 wait
 
 # The key stored inside the file is the default.
-# toybox picks the command from the file's name, which may start with "toybox"
+# The command comes from the file's name, which may start with "jumpbox"
 # and end in .com; zip would add .zip to a name without an extension.
-cp toybox toybox-keyed.com; mkdir -p z/jumpbox; cp key.pub z/jumpbox/authorized_keys
-(cd z && zip -qr ../toybox-keyed.com jumpbox)
-t embedded-key "$S -o ProxyCommand='$launch$PWD/toybox-keyed.com agent 2>>agent.log' $USER@zip echo hi" hi
+cp jumpbox jumpbox-keyed.com; mkdir -p z/jumpbox; cp key.pub z/jumpbox/authorized_keys
+(cd z && zip -qr ../jumpbox-keyed.com jumpbox)
+t embedded-key "$S -o ProxyCommand='$launch$PWD/jumpbox-keyed.com agent 2>>agent.log' $USER@zip echo hi" hi
 
 # The host key is new for each run and never written to disk.
 hk(){
@@ -97,7 +97,7 @@ t host-key-not-written "ls /etc/dropbear ~/.ssh/id_dropbear 2>&1 | grep -vc 'No 
 t any-login-name "$S $P nosuchuser@stdio echo hi" hi
 t login-name-logged "grep -c \"Login name 'nosuchuser' taken as '$USER'\" agent.log" 1
 t path-first "$S $P $USER@stdio 'echo \$PATH' | cut -d: -f1" "$PWD"
-t run-by-name "$S $P $USER@stdio toybox echo hi" hi
+t run-by-name "$S $P $USER@stdio jumpbox echo hi" hi
 t environment-kept "$S -o ProxyCommand='env JUMPBOX_TEST=kept $T agent -k keys 2>>agent.log' $USER@env 'echo \$JUMPBOX_TEST'" kept
 printf '#!/bin/sh\necho shell "$@"\n' > myshell; chmod +x myshell
 t shell-option "$S -o ProxyCommand='$T agent -k keys -s $PWD/myshell 2>>agent.log' $USER@sh echo hi" "shell -c echo hi"
@@ -125,7 +125,7 @@ head -c 200000 /dev/urandom > small
 files(){ $T agent -k keys -r m2a -w a2m "$@" 2>>agent.log & A=$!; }
 files; t files-command "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
 wait $A; rc=$?; t files-agent-exits "echo $rc" 0
-files; t files-input "$R -r a2m -w m2a 2>>relay.log' $USER@files toybox sha256sum < big | cut -c1-64" "$(sum big)"
+files; t files-input "$R -r a2m -w m2a 2>>relay.log' $USER@files jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
 wait $A
 files; t files-exit-status "$R -r a2m -w m2a 2>>relay.log' $USER@files exit 7; echo \$?" 7
 wait $A
@@ -151,17 +151,45 @@ t files-agent-vanishes "gone $C" gone
 wait $C $A 2>/dev/null
 rm -f m2a a2m
 
+# Several channels: the first an operator answers on carries the session, and
+# failed ones are tried again. Nothing listens on the first port.
+several(){ $T agent -k keys -c 127.0.0.1:1 -r m2a -w a2m -t $PWD/tty-a "$@" 2>several.log & A=$!; }
+PORT=$((PORT+1)); several -l 127.0.0.1:$PORT
+t several-files "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
+wait $A; t several-agent-exits "echo $?" 0
+t several-serving "grep -c 'serving m2a' several.log" 1
+PORT=$((PORT+1)); several -l 127.0.0.1:$PORT
+for i in $(seq 50); do grep -q "waiting on 127.0.0.1:$PORT" several.log && break; sleep 0.1; done
+t several-listen "$S -p $PORT $USER@127.0.0.1 echo hi" hi
+wait $A
+# An operator who starts listening after the agent has failed to connect.
+PORT=$((PORT+1)); $T agent -k keys -c 127.0.0.1:$PORT -c 127.0.0.1:1 2>several.log & A=$!
+for i in $(seq 50); do grep -q "127.0.0.1:$PORT: Connection refused" several.log && break; sleep 0.1; done
+t several-connect-later "$S -o ProxyCommand='$T nc -W 30 -s 127.0.0.1 -p $PORT -l' $USER@dial echo hi" hi
+kill $A 2>/dev/null; wait $A
+# -a finds a file pair beside the program, put there after the agent started.
+$T agent -k keys -a 2>several.log & A=$!
+sleep 1; dd if=/dev/zero of=jumpbox.to-agent bs=4096 count=65 2>/dev/null; cp jumpbox.to-agent jumpbox.from-agent
+t find-files "$R -r jumpbox.from-agent -w jumpbox.to-agent 2>>relay.log' $USER@files echo hi" hi
+wait $A
+t find-files-serving "grep -c 'serving .*/jumpbox.to-agent' several.log" 1
+rm -f m2a a2m jumpbox.to-agent jumpbox.from-agent
+
 line(){ python3 "$tests/serial-line.py" $PWD/tty-a $PWD/tty-r "$@" & L=$!; for i in $(seq 50); do [ -e tty-r ] && break; sleep 0.1; done; }
 serial(){ $T agent -k keys -t $PWD/tty-a "$@" 2>>agent.log & A=$!; }
 line; serial
 t serial-command "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
 wait $A; rc=$?; t serial-agent-exits "echo $rc" 0
-serial; t serial-input "$R -t $PWD/tty-r 2>>relay.log' $USER@serial toybox sha256sum < big | cut -c1-64" "$(sum big)"
+serial; t serial-input "$R -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
+wait $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
+# A serial device among several channels, which appears after the agent starts.
+several -t $PWD/tty-none; sleep 1; line
+t several-serial "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
 wait $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
 # One byte in 1,000 lost and another corrupted: two-thirds of 512-byte frames
 # would be damaged, so the MTU is smaller.
 line 0.001 0.001; serial -o mtu=128
-t serial-noisy-input "$R -o mtu=128 -t $PWD/tty-r 2>>relay.log' $USER@serial toybox sha256sum < small | cut -c1-64" "$(sum small)"
+t serial-noisy-input "$R -o mtu=128 -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < small | cut -c1-64" "$(sum small)"
 wait $A; kill $L; wait $L 2>/dev/null
 
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255

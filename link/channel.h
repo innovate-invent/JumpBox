@@ -40,6 +40,10 @@ struct channel {
   // bytes, rather than a byte stream.
   int messages;
   size_t message_size; /* bytes */
+  // Set when a file pair goes through this system's cache. It is flushed and
+  // dropped around each access, but a system may keep it, so changes that
+  // another device makes to the storage may not be seen.
+  int cached;
   void *priv;
 };
 
@@ -50,9 +54,24 @@ int channel_serial_open(struct channel *ch, const char *path, int baud, int poll
 
 // Open a file pair: read_path is written by the other side, and write_path,
 // created when missing, by this one. Each holds a header and a ring of slots
-// slots of slot_size bytes, read every poll ms. Returns 0, or -1 with errno
-// set.
+// slots of slot_size bytes, a multiple of 512, read every poll ms. The files
+// are read and written past the system's cache where it can be. Returns 0, or
+// -1 with errno set.
 int channel_files_open(struct channel *ch, const char *read_path,
   const char *write_path, int slots, int slot_size, int poll);
+
+// Call found(path, arg) for each serial port on a USB device, and leave out
+// built-in ones. Returns 0, or -1 with errno set.
+int channel_serial_find(void (*found)(const char *path, void *arg), void *arg);
+
+// The files channel_files_find() looks for, named from the agent's side: it
+// reads the first and writes the second.
+#define CHANNEL_FILES_TO_AGENT "jumpbox.to-agent"
+#define CHANNEL_FILES_FROM_AGENT "jumpbox.from-agent"
+
+// Call found(read_path, write_path, arg) for each directory holding both
+// files: dir, then the root of each mounted volume that isn't on a network.
+void channel_files_find(const char *dir, void (*found)(const char *read_path,
+  const char *write_path, void *arg), void *arg);
 
 #endif

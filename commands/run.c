@@ -20,7 +20,7 @@ config RUN
     -c	Run LINE with /bin/sh -c, or on Windows with %ComSpec% /d /s /c,
     	which gets LINE unchanged
 
-    The binary run as "toybox -c LINE" runs "run -c LINE", and run by a name
+    The binary run as "jumpbox -c LINE" runs "run -c LINE", and run by a name
     starting with "-" and no arguments, as a login shell is, runs "run", so
     it can serve as a shell.
 */

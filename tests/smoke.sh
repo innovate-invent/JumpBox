@@ -1,7 +1,7 @@
-# Usage: smoke.sh [APE], by default /out/toybox.com as the test container has
+# Usage: smoke.sh [APE], by default /out/jumpbox.com as the test container has
 # it. Runs each check in a new directory and exits non-zero if any fails.
-ape=$(cd "$(dirname "${1:-/out/toybox.com}")" && pwd)/$(basename "${1:-/out/toybox.com}")
-cd "$(mktemp -d)"; cp "$ape" toybox; T=$PWD/toybox; file $T
+ape=$(cd "$(dirname "${1:-/out/jumpbox.com}")" && pwd)/$(basename "${1:-/out/jumpbox.com}")
+cd "$(mktemp -d)"; cp "$ape" jumpbox; T=$PWD/jumpbox; file $T
 $T | wc -w; $T
 echo "--- tests"
 failures=0
@@ -61,8 +61,9 @@ t fifoio "(echo via > pp &) ; $T cat pp" via
 t cpfifo "$T cp -a pp pq && $T test -p pq && echo y" y
 t tarfifo "$T tar cf pf.tar pp && mkdir pd && $T tar xf pf.tar -C pd && $T test -p pd/pp && echo y" y
 cp $T echo.exe; t argv0exe "./echo.exe hi" hi
-cp $T ECHO.COM; t selfcom "cp $T toybox.com; ./toybox.com echo hi" hi
-t unknown "$T nosuch.com 2>&1 | grep -c Unknown" 1
+cp $T ECHO.COM; t selfcom "cp $T jumpbox.com; ./jumpbox.com echo hi" hi
+t unknown "$T nosuch.com 2>&1 | grep -c '^jumpbox: Unknown'" 1
+cp $T toybox-1.com; t toybox-name "./toybox-1.com echo hi" hi
 t berlin "TZ=Europe/Berlin $T date -d @0 +%Z" CET
 t kolkata "TZ=Asia/Kolkata $T date -d @0 +%H:%M" 05:30
 # Names any bytes can make up: newline, control character, trailing dot and space, malformed UTF-8
@@ -76,10 +77,10 @@ t run-multiplexer-c "$T -c 'echo hi'" hi
 # With neither, the interpreter reads commands from standard input; a login
 # shell's name, starting with "-", runs it too. An APE started by execve() on
 # Linux runs through its shell script header, which starts it again by its
-# path, so the name comes from a link (./-toybox, as $0 must not start with -).
+# path, so the name comes from a link (./-jumpbox, as $0 must not start with -).
 t run-interpreter "printf 'echo \$((6*7))\\nexit 4\\n' | $T run; echo \$?" "42
 4"
-t run-multiplexer-login "ln -s $T ./-toybox && echo 'echo hi' | ./-toybox" hi
+t run-multiplexer-login "ln -s $T ./-jumpbox && echo 'echo hi' | ./-jumpbox" hi
 # pty is for Windows' pseudoconsole; elsewhere it refuses.
 t pty-refused "$T pty true 2>&1 | grep -c pseudoconsole; $T pty true 2>/dev/null; echo \$?" "1
 1"

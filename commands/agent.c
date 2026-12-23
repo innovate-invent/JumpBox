@@ -4,15 +4,15 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0l:c:k:s:t:b#r:w:o*K#<0[!lctr][!lctw]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0al*c*k:s:t*b#r*w*o*K#<0", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
   default y
-  # Serial lines and file pairs open through relay_channel_open() in relay.c.
+  # Serial lines and file pairs open through relay.c.
   depends on RELAY
   help
-    usage: agent [-l [ADDR:]PORT | -c HOST:PORT | -t TTY [-b BAUD] | -r FILE -w FILE] [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
+    usage: agent [-a] [-l [ADDR:]PORT]... [-c HOST:PORT]... [-t TTY]... [-b BAUD] [-r FILE -w FILE]... [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
 
     Serve one SSH session, then exit. The session runs as the user who
     started the agent, whatever login name the client gives, and only
@@ -20,11 +20,18 @@ config AGENT
     the directory holding this program first in PATH, and "scp" commands run
     this program's scp.
 
-    The channel is standard input and output unless one of these is given:
+    The channel is standard input and output unless one of these is given.
+    Given several, or -a, the agent waits on all of them, retrying any that
+    fail, and serves the first on which an operator answers:
+    -a	Also use what the machine offers, now or later: serial ports on USB
+    	devices, and pairs of files named jumpbox.to-agent and
+    	jumpbox.from-agent, beside this program or at the root of a mounted
+    	volume. Reads what other programs' USB serial devices send, and
+    	opening a port resets some devices
     -l	Listen on a TCP port, on loopback unless ADDR is given, for one connection
     -c	Connect out to HOST:PORT and serve the session over that connection
-    -t	Serve over the serial device TTY (/dev/ttyACM0, COM3), at -b BAUD
-    	(default 115200)
+    -t	Serve over the serial device TTY (/dev/ttyACM0, COM3)
+    -b	Speed of serial devices, bit/s (default 115200)
     -r	With -w, serve over a pair of files: read FILE, written by the
     	other side, and write -w FILE, created if missing
 
@@ -33,8 +40,8 @@ config AGENT
     (ms, 10), timeout (s, 60: end the session when the other side has not
     answered for that long; 0 is never), poll (ms, 10: how often file pairs
     and Windows COM ports are read), and for file pairs slots (64) and
-    slot-size (bytes, 4096). Both sides must use the same slots and
-    slot-size.
+    slot-size (bytes, 4096, a multiple of 512). Both sides must use the same
+    slots and slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,
@@ -62,12 +69,17 @@ config AGENT
 #define AGENT_KEEPALIVE 30 /* s */
 #endif
 
+// How often, while waiting on several channels, the agent looks for new ones
+// and retries those that failed.
+#define AGENT_SEARCH_INTERVAL 2000 /* ms */
+
 GLOBALS(
   long K;
-  struct arg_list *o;
-  char *w, *r;
+  struct arg_list *o, *w, *r;
   long b;
-  char *t, *s, *k, *c, *l;
+  struct arg_list *t;
+  char *s, *k;
+  struct arg_list *c, *l;
 )
 
 #if JUMPBOX_DROPBEAR
@@ -76,45 +88,8 @@ GLOBALS(
 // DROPBEAR_INETD_ANY_STREAM, a socket pair, and exits when it ends.
 int dropbear_main(int argc, char **argv, const char *multipath);
 
-#if JUMPBOX_LINK
 #include "channel.h"
 #include "linklayer.h"
-
-static void serve(int fd);
-
-// In relay.c.
-void relay_channel_open(struct channel *ch, struct linklayer_options *o,
-  char *tty, long baud, char *read_file, char *write_file,
-  struct arg_list *opts);
-
-// Serve the session over a serial line or file pair, through the link layer
-// and a socket pair to Dropbear. Doesn't return.
-static void serve_link(void)
-{
-  struct linklayer_options o;
-  struct channel ch;
-  int sv[2], rc;
-  pid_t pid;
-
-  relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w, TT.o);
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) perror_exit("socketpair");
-  if (!(pid = xfork())) {
-    ch.ops->close(&ch);
-    close(sv[0]);
-    serve(sv[1]);
-  }
-  close(sv[1]);
-  signal(SIGPIPE, SIG_IGN);
-  // The client starts the session, so take its conversation.
-  rc = linklayer_relay(&ch, &o, 0, sv[0], sv[0]);
-  if (rc) perror_msg("link");
-  close(sv[0]);
-  ch.ops->close(&ch);
-  toys.exitval = xwaitpid(pid);
-  if (rc && !toys.exitval) toys.exitval = 1;
-  xexit();
-}
-#endif
 
 // Split [ADDR:]PORT at its last colon, removing brackets from an IPv6 ADDR.
 // ADDR is left alone when there is none.
@@ -210,6 +185,290 @@ static char *windows_session_shell(void)
   return GetProgramExecutableName();
 }
 
+// In relay.c.
+void relay_options(struct linklayer_options *o, struct arg_list *opts);
+int relay_channel_open(struct channel *ch, struct linklayer_options *o,
+  char *tty, long baud, char *read_file, char *write_file);
+
+// A channel the operator may answer on.
+struct candidate {
+  struct candidate *next;
+  enum {CANDIDATE_LISTEN, CANDIDATE_CONNECT, CANDIDATE_SERIAL, CANDIDATE_FILES} kind;
+  // As given or found: [ADDR:]PORT, HOST:PORT, a serial device, or the file
+  // of a pair that this side reads, with the one it writes.
+  char *name, *write_file;
+  // Found by -a, not named: it must exist already to be opened.
+  int found;
+  // A listening or connecting socket, or -1; and the address being tried.
+  int fd;
+  struct addrinfo *addresses, *address;
+  // The link layer on ch, when open.
+  struct channel ch;
+  struct link *link;
+  // Set once it has been reported open, and why it last failed, so that
+  // neither is said again on each retry.
+  int reported, error;
+};
+
+static struct candidate *candidates;
+
+// Whether two names lead to one serial device or file, by whatever path.
+static int same_channel(char *a, char *b)
+{
+  struct stat sta, stb;
+
+  // Windows' COM ports aren't files.
+  if (!(IsWindows() ? strcasecmp(a, b) : strcmp(a, b))) return 1;
+
+  return !stat(a, &sta) && !stat(b, &stb) && same_file(&sta, &stb);
+}
+
+// Add a candidate at the end of the list, unless it is there already.
+static void candidate_add(int kind, const char *name, const char *write_file,
+  int found)
+{
+  struct candidate **c;
+
+  for (c = &candidates; *c; c = &(*c)->next)
+    if (found && (*c)->kind == kind && same_channel((*c)->name, (char *)name)) return;
+  *c = xzalloc(sizeof(**c));
+  (*c)->kind = kind;
+  (*c)->name = xstrdup((char *)name);
+  if (write_file) (*c)->write_file = xstrdup((char *)write_file);
+  (*c)->found = found;
+  (*c)->fd = -1;
+}
+
+static void found_serial(const char *path, void *arg)
+{
+  candidate_add(CANDIDATE_SERIAL, path, 0, 1);
+}
+
+static void found_files(const char *read_path, const char *write_path, void *arg)
+{
+  candidate_add(CANDIDATE_FILES, read_path, write_path, 1);
+}
+
+static void candidate_close(struct candidate *c)
+{
+  if (c->fd >= 0) close(c->fd);
+  c->fd = -1;
+  if (c->link) {
+    linklayer_free(c->link);
+    c->link = 0;
+    c->ch.ops->close(&c->ch);
+  }
+}
+
+// Open a listening socket. Exits on failure: the address is in use or wrong,
+// which waiting doesn't mend.
+static void candidate_listen(struct candidate *c)
+{
+  char *addr = "127.0.0.1", *spec = xstrdup(c->name), *port = split_port(spec, &addr);
+
+  c->fd = xbindany(xgetaddrinfo(addr, port, AF_UNSPEC, SOCK_STREAM, 0, AI_PASSIVE));
+  free(spec);
+  // accept() must not wait for another client when one has left again.
+  if (listen(c->fd, 1) || fcntl(c->fd, F_SETFL, O_NONBLOCK)) perror_exit("listen");
+}
+
+// Start connecting to the next of the host's addresses. Returns 0, or -1 with
+// errno set.
+static int candidate_connect(struct candidate *c)
+{
+  char *host = 0, *spec, *port;
+  struct addrinfo hints = {.ai_socktype = SOCK_STREAM};
+  int saved;
+
+  if (!c->address) {
+    if (c->addresses) freeaddrinfo(c->addresses);
+    c->addresses = 0;
+    port = split_port(spec = xstrdup(c->name), &host);
+    // Looking the name up blocks, holding up the other channels; their
+    // operators' packets are sent again.
+    if (getaddrinfo(host, port, &hints, &c->addresses)) {
+      c->addresses = 0;
+      errno = EHOSTUNREACH;
+    }
+    free(spec);
+    if (!(c->address = c->addresses)) return -1;
+  }
+  c->fd = socket(c->address->ai_family, c->address->ai_socktype, 0);
+  if (c->fd >= 0 && !fcntl(c->fd, F_SETFL, O_NONBLOCK)
+      && (!connect(c->fd, c->address->ai_addr, c->address->ai_addrlen)
+        || errno == EINPROGRESS)) return 0;
+  saved = errno;
+  candidate_close(c);
+  c->address = c->address->ai_next;
+  errno = saved;
+
+  return -1;
+}
+
+static int candidate_open(struct candidate *c, struct linklayer_options *o)
+{
+  int serial = c->kind == CANDIDATE_SERIAL;
+
+  if (c->kind == CANDIDATE_LISTEN) {
+    candidate_listen(c);
+    return 0;
+  }
+  if (c->kind == CANDIDATE_CONNECT) return candidate_connect(c);
+  // A found volume that has gone leaves a directory where opening would
+  // create the file.
+  if (c->found && !serial && (access(c->name, F_OK) || access(c->write_file, F_OK)))
+    return -1;
+  if (relay_channel_open(&c->ch, o, serial ? c->name : 0, TT.b, c->name, c->write_file))
+    return -1;
+  if (!(c->link = linklayer_open(&c->ch, o))) {
+    int saved = errno;
+
+    c->ch.ops->close(&c->ch);
+    errno = saved;
+    return -1;
+  }
+
+  return 0;
+}
+
+// Whether an operator has answered on an open candidate: 1, with c->fd the
+// connection if it is a socket, 0 if not yet, or -1 with errno set.
+static int candidate_answered(struct candidate *c, int revents)
+{
+  socklen_t len = sizeof(int);
+  int fd, error;
+
+  if (c->link) {
+    // A device unplugged: its descriptor would poll ready from now on.
+    if (revents & (POLLHUP|POLLERR|POLLNVAL)) {
+      errno = EIO;
+      return -1;
+    }
+    return linklayer_answered(c->link);
+  }
+  if (!revents) return 0;
+  if (c->kind == CANDIDATE_LISTEN) {
+    if ((fd = accept(c->fd, 0, 0)) < 0) return 0;
+    close(c->fd);
+    c->fd = fd;
+  } else {
+    if (getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &error, &len)) return -1;
+    if (error) {
+      c->address = c->address->ai_next;
+      errno = error;
+      return -1;
+    }
+  }
+
+  // On macOS and the BSDs an accepted socket is non-blocking too, as the
+  // listening one is.
+  return fcntl(c->fd, F_SETFL, 0) ? -1 : 1;
+}
+
+// Report why a candidate failed, from errno, or exit if it isn't to be retried.
+static void candidate_failed(struct candidate *c, int retry)
+{
+  if (!retry) perror_exit("%s", c->name);
+  // What -a found may come and go without comment.
+  if (errno != c->error && !(c->found && errno == ENOENT)) {
+    perror_msg("%s", c->name);
+    // Say so when a device is back, but not on each new try to connect.
+    if (c->kind != CANDIDATE_CONNECT) c->reported = 0;
+  }
+  c->error = errno;
+}
+
+// Wait until an operator answers on one of the candidates, and return it with
+// the others closed. With only one, named by an option, failure to open it is
+// final; otherwise it is reported and tried again later.
+static struct candidate *candidate_wait(struct linklayer_options *o)
+{
+  int retry = FLAG(a) || candidates->next, n, rc, timeout;
+  long long search = 0, now;
+  struct candidate *c, *other;
+  struct pollfd *pfd = 0;
+  char *dir = xstrdup(GetProgramExecutableName()), *s = strrchr(dir, '/');
+
+  // The directory holding this program, keeping the slash if that's the root.
+  if (s) s[s == dir] = 0;
+  for (;;) {
+    now = millitime();
+    if (now >= search) {
+      if (FLAG(a)) {
+        channel_serial_find(found_serial, 0);
+        channel_files_find(dir, found_files, 0);
+      }
+      for (c = candidates; c; c = c->next) {
+        // One address of a host having failed, the rest are tried at once.
+        do rc = c->fd >= 0 || c->link ? 0 : candidate_open(c, o);
+        while (rc && c->address);
+        if (!rc) {
+          if (retry && !c->reported) error_msg("waiting on %s", c->name);
+          c->reported = 1;
+        } else candidate_failed(c, retry);
+      }
+      search = millitime()+AGENT_SEARCH_INTERVAL;
+    }
+
+    timeout = maxof(search-now, 0);
+    for (n = 0, c = candidates; c; c = c->next) n++;
+    pfd = xrealloc(pfd, n*sizeof(*pfd));
+    // One entry each, ignored by poll() where the descriptor is -1.
+    for (n = 0, c = candidates; c; c = c->next, n++) {
+      pfd[n].fd = c->link ? c->ch.fd : c->fd;
+      pfd[n].events = c->kind == CANDIDATE_CONNECT ? POLLOUT : POLLIN;
+      pfd[n].revents = 0;
+      if (c->link && c->ch.fd < 0) timeout = minof(timeout, c->ch.poll_interval);
+    }
+    if (poll(pfd, n, timeout) < 0) {
+      if (errno == EINTR) continue;
+      perror_exit("poll");
+    }
+    for (n = 0, c = candidates; c; c = c->next, n++) {
+      if (c->fd < 0 && !c->link) continue;
+      if ((rc = candidate_answered(c, pfd[n].revents)) > 0) {
+        for (other = candidates; other; other = other->next)
+          if (other != c) candidate_close(other);
+        if (retry) error_msg("serving %s", c->name);
+        free(pfd);
+        free(dir);
+        return c;
+      }
+      if (!rc) continue;
+      rc = errno;
+      candidate_close(c);
+      errno = rc;
+      if (c->address) search = 0;
+      else candidate_failed(c, retry);
+    }
+  }
+}
+
+// Serve the session over a serial line or file pair, through the link layer
+// and a socket pair to Dropbear. Doesn't return.
+static void serve_link(struct candidate *c)
+{
+  int sv[2], rc;
+  pid_t pid;
+
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) perror_exit("socketpair");
+  if (!(pid = xfork())) {
+    candidate_close(c);
+    close(sv[0]);
+    serve(sv[1]);
+  }
+  close(sv[1]);
+  signal(SIGPIPE, SIG_IGN);
+  // The client starts the session, so take its conversation.
+  rc = linklayer_relay(c->link, 0, sv[0], sv[0]);
+  if (rc) perror_msg("link");
+  close(sv[0]);
+  candidate_close(c);
+  toys.exitval = xwaitpid(pid);
+  if (rc && !toys.exitval) toys.exitval = 1;
+  xexit();
+}
+
 static void write_all(int fd, void *buf, size_t len)
 {
   xwrite(fd, buf, len);
@@ -217,38 +476,34 @@ static void write_all(int fd, void *buf, size_t len)
 
 void agent_main(void)
 {
-  int fd, sv[2], type;
+  int sv[2], type;
   socklen_t len = sizeof(type);
   pid_t pid;
+  struct linklayer_options o;
+  struct arg_list *r, *w;
 
-  if (TT.o && !TT.t && !TT.r && !TT.w) error_exit("-o needs -t, or -r and -w");
   if (!TT.k) TT.k = "/zip/jumpbox";
   if (!TT.s && IsWindows()) TT.s = windows_session_shell();
   path_prepend_program_dir();
 
-  if (TT.l) {
-    char *addr = "127.0.0.1", *port = split_port(TT.l, &addr);
-    int one = 1, lfd = xbindany(xgetaddrinfo(addr, port, AF_UNSPEC,
-      SOCK_STREAM, 0, AI_PASSIVE));
-
-    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (listen(lfd, 1)) perror_exit("listen");
-    if ((fd = accept(lfd, 0, 0)) < 0) perror_exit("accept");
-    close(lfd);
-    serve(fd);
+  relay_options(&o, TT.o);
+  for (r = TT.l; r; r = r->next) candidate_add(CANDIDATE_LISTEN, r->arg, 0, 0);
+  for (r = TT.c; r; r = r->next) {
+    if (!strchr(r->arg, ':')) error_exit("-c needs HOST:PORT");
+    candidate_add(CANDIDATE_CONNECT, r->arg, 0, 0);
   }
-  if (TT.c) {
-    char *host = 0, *port = split_port(TT.c, &host);
+  for (r = TT.t; r; r = r->next) candidate_add(CANDIDATE_SERIAL, r->arg, 0, 0);
+  // Each -r goes with the -w at the same place among them.
+  for (r = TT.r, w = TT.w; r && w; r = r->next, w = w->next)
+    candidate_add(CANDIDATE_FILES, r->arg, w->arg, 0);
+  if (r || w) error_exit("-r and -w go together");
+  if (TT.o && !FLAG(a) && !TT.t && !TT.r) error_exit("-o needs -a, -t, or -r and -w");
+  if (candidates || FLAG(a)) {
+    struct candidate *c = candidate_wait(&o);
 
-    if (!host) error_exit("-c needs HOST:PORT");
-    serve(xconnectany(xgetaddrinfo(host, port, AF_UNSPEC, SOCK_STREAM, 0, 0)));
+    if (c->link) serve_link(c);
+    serve(c->fd);
   }
-
-#if JUMPBOX_LINK
-  if (TT.t || TT.r || TT.w) serve_link();
-#else
-  if (TT.t || TT.r || TT.w) error_exit("built without the link layer");
-#endif
 
   // Standard input that is already a socket, as from inetd, is used as it is.
   if (!getsockopt(0, SOL_SOCKET, SO_TYPE, &type, &len)) serve(0);

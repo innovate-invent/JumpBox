@@ -38,7 +38,7 @@ $BIN/apelink -l $BIN/ape-x86_64.elf -l $BIN/ape-aarch64.elf -M $BIN/ape-m1.c \
   -o /tmp/toybox.com $U/toybox.com.dbg $U/toybox.aarch64.elf
 python3 -I /src/scripts/macos-loader/embed.py /tmp/toybox.com /tmp/loader/ape-m1
 $BIN/pecheck /tmp/toybox.com
-cp /tmp/toybox.com /out/toybox.com
+cp /tmp/toybox.com /out/jumpbox.com
 cp /tmp/loader/ape-m1 /out/ape-m1
 cp $BIN/ape-m1.c /out/ape-m1.c
-sha256sum /out/toybox.com
+sha256sum /out/jumpbox.com

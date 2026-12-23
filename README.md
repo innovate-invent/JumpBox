@@ -13,7 +13,7 @@ git submodule update --init --depth 1
 make
 ```
 
-The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from the `cosmopolitan/` submodule, which takes several minutes; later builds recompile only what changed in it. A file deleted from the submodule stays in `COSMO_WORK` until that directory is removed.
+The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan from the `cosmopolitan/` submodule, which takes several minutes; later builds recompile only what changed in it. A file deleted from the submodule stays in `COSMO_WORK` until that directory is removed.
 
 ### Build Parameters
 
@@ -46,19 +46,32 @@ The result is `build/out/toybox.com`. The first build compiles Cosmopolitan from
 
 ## Remote Sessions
 
-`toybox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
+`jumpbox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
 
-`ssh machine` with no command starts an interactive login shell on a terminal; `ssh -T machine` starts the same shell without one, reading commands from standard input. On Windows the terminal is a pseudoconsole that the binary's own `pty` command makes (Windows 10 1809 or Server 2019 and later), with the window size following the client's. A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `toybox.com ls` works there. Commands run in the login shell; on Windows, which has none, in PowerShell, or where PowerShell is missing in `%ComSpec%` (`cmd.exe`) through `run -c` (see "Running Programs"). `-s SHELL` chooses another shell, which is run as `SHELL -c COMMAND`, so `cmd.exe` itself can't be given.
+`ssh machine` with no command starts an interactive login shell on a terminal; `ssh -T machine` starts the same shell without one, reading commands from standard input. On Windows the terminal is a pseudoconsole that the binary's own `pty` command makes (Windows 10 1809 or Server 2019 and later), with the window size following the client's. A session gets the agent's environment, with the directory holding the binary first in `PATH`, so `jumpbox.com ls` works there. Commands run in the login shell; on Windows, which has none, in PowerShell, or where PowerShell is missing in `%ComSpec%` (`cmd.exe`) through `run -c` (see "Running Programs"). `-s SHELL` chooses another shell, which is run as `SHELL -c COMMAND`, so `cmd.exe` itself can't be given.
 
 ```
-toybox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection
-toybox.com agent -l 0.0.0.0:2222     # listen on every address
-toybox.com agent -c support.example:2222   # connect out to the operator
-toybox.com agent                     # standard input and output
-toybox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b BAUD
-toybox.com agent -t COM3             # a serial line on Windows
-toybox.com agent -r in -w out        # a pair of files: read in, write out
+jumpbox.com agent -l 2222             # listen on 127.0.0.1:2222 for one connection
+jumpbox.com agent -l 0.0.0.0:2222     # listen on every address
+jumpbox.com agent -c support.example:2222   # connect out to the operator
+jumpbox.com agent                     # standard input and output
+jumpbox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b BAUD
+jumpbox.com agent -t COM3             # a serial line on Windows
+jumpbox.com agent -r in -w out        # a pair of files: read in, write out
+jumpbox.com agent -c support.example:2222 -t COM3   # whichever is answered first
+jumpbox.com agent -a                  # whatever the machine offers
 ```
+
+### Several Channels
+
+`-l`, `-c`, `-t` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line or file pair. It sends nothing on a serial line before that. A channel that fails is tried again every 2 s, so a device may be plugged in later. With only one channel, failing to open it ends the agent.
+
+`-a` adds what the machine offers, now or later:
+
+- Serial ports on USB devices. Built-in ports are left out; name one with `-t`.
+- File pairs named `jumpbox.to-agent` (which the agent reads) and `jumpbox.from-agent` (which it writes), in the directory holding the program, then at the root of each mounted volume. Volumes on a network are left out. Both files must exist.
+
+`-a` reads from every USB serial port, so it takes data meant for another program that has one open, and opening a port resets some devices, such as many Arduino boards.
 
 ### Vanished Peers
 
@@ -78,27 +91,27 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `window` | 32 | Segments in flight each way |
 | `interval` | 10 | KCP's update interval, ms |
 | `slots` | 64 | File pair: slots in each file |
-| `slot-size` | 4096 | File pair: bytes in each slot, at least `mtu` plus 17 |
+| `slot-size` | 4096 | File pair: bytes in each slot, a multiple of 512 and at least `mtu` plus 17. Use a multiple of the storage's sector size, which is 4096 on some drives. |
 | `poll` | 10 | File pair and Windows COM port: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 
 The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE`, `LINKLAYER_POLL` and `LINKLAYER_TIMEOUT`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
 
-Each file of a pair holds a header and a ring of slots, and is created at its full size if missing; an existing file large enough is used as it is, so it can be preallocated on storage both sides reach. Each side reads the other's file only once that side has seen its own, so files left by an earlier run are never taken for a new one. The host's cache is not bypassed yet, so a file pair works between programs on one machine, but not yet across storage another device writes.
+Each file of a pair holds a header and a ring of slots, and is created at its full size if missing; an existing file large enough is used as it is, so it can be preallocated on storage both sides reach. Each side reads the other's file only once that side has seen its own, so files left by an earlier run are never taken for a new one. The files are read and written past the system's cache (`O_DIRECT`, `F_NOCACHE` on macOS), so the storage can be a volume that another device changes, such as a USB drive a device presents. For that, create both files at their full size, (`slots` + 1) × `slot-size` bytes, and fill them before the volume is attached: a system doesn't notice files or space that another device adds to a volume it has mounted. Where the system or filesystem can't leave its cache out, the agent and `relay` say so, flush every write and ask the system to drop its copy before each read. A system may ignore that, and network and FUSE filesystems may have caches of their own. Keep `timeout` well above 20 s on such a volume: Windows waits about that long before it retries a command a USB drive has lost.
 
 ### Running Programs
 
-`toybox.com run` starts a program the same way on every system and exits with its exit status:
+`jumpbox.com run` starts a program the same way on every system and exits with its exit status:
 
 ```
-toybox.com run -c 'LINE'          # LINE with /bin/sh -c, or on Windows %ComSpec% /d /s /c
-toybox.com run PROGRAM ARG...     # PROGRAM directly, searched for in PATH
-toybox.com run                    # the interpreter, reading commands: /bin/sh, or %ComSpec% /d
+jumpbox.com run -c 'LINE'          # LINE with /bin/sh -c, or on Windows %ComSpec% /d /s /c
+jumpbox.com run PROGRAM ARG...     # PROGRAM directly, searched for in PATH
+jumpbox.com run                    # the interpreter, reading commands: /bin/sh, or %ComSpec% /d
 ```
 
-On Windows, `-c` hands LINE to `cmd.exe` unchanged, quotes included. The binary run as `toybox.com -c LINE` does the same as `run -c LINE`, and run as a login shell (a name starting with `-` and no arguments) does the same as `run`, so it can be given wherever a shell is expected. On Linux and macOS an APE started by `execve()` restarts itself through its shell script header by its path, so a login shell's name doesn't reach it there; the session shell on those systems is the user's own.
+On Windows, `-c` hands LINE to `cmd.exe` unchanged, quotes included. The binary run as `jumpbox.com -c LINE` does the same as `run -c LINE`, and run as a login shell (a name starting with `-` and no arguments) does the same as `run`, so it can be given wherever a shell is expected. On Linux and macOS an APE started by `execve()` restarts itself through its shell script header by its path, so a login shell's name doesn't reach it there; the session shell on those systems is the user's own.
 
-On Windows, `toybox.com pty [-a NAME] [-s COLSxROWS] [-r FD] PROGRAM ARG...` runs PROGRAM in a new pseudoconsole, passing standard input to it and its output, escape sequences included, to standard output, and exits with its exit status. `-a` gives PROGRAM NAME as its `argv[0]`, as a login shell gets `-sh`, PROGRAM still being found by its path or in `PATH`. `-r` reads size changes from descriptor FD as `COLS ROWS` lines. The agent's sessions use it for their terminal; on other systems it refuses, as the SSH server gives sessions a terminal there.
+On Windows, `jumpbox.com pty [-a NAME] [-s COLSxROWS] [-r FD] PROGRAM ARG...` runs PROGRAM in a new pseudoconsole, passing standard input to it and its output, escape sequences included, to standard output, and exits with its exit status. `-a` gives PROGRAM NAME as its `argv[0]`, as a login shell gets `-sh`, PROGRAM still being found by its path or in `PATH`. `-r` reads size changes from descriptor FD as `COLS ROWS` lines. The agent's sessions use it for their terminal; on other systems it refuses, as the SSH server gives sessions a terminal there.
 
 ### Authorised Keys
 
@@ -106,16 +119,16 @@ The agent reads `authorized_keys` from the directory given with `-k`, by default
 
 ```
 mkdir -p keys/jumpbox && cp operator.pub keys/jumpbox/authorized_keys
-(cd keys && zip -r ../toybox.com jumpbox)
+(cd keys && zip -r ../jumpbox.com jumpbox)
 ```
 
-The file's name must start with `toybox` (or name a command), since that is how it chooses what to run.
+The file's name must start with `jumpbox` or `toybox`, or name a command, since that is how it chooses what to run.
 
 ### Operator Side
 
 - **Listening agent:** `ssh -p 2222 USER@HOST`.
-- **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL toybox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
-- **Agent on a serial line or file pair:** `ssh -o ProxyCommand='toybox.com relay -t /dev/ttyUSB0' USER@x`, or `relay -r out -w in` for a file pair, with the agent's files swapped and the same `-o` settings. `relay` carries its standard input and output through the link layer until either side closes.
+- **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL jumpbox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
+- **Agent on a serial line or file pair:** `ssh -o ProxyCommand='jumpbox.com relay -t /dev/ttyUSB0' USER@x`, or `relay -r out -w in` for a file pair, with the agent's files swapped and the same `-o` settings. `relay` carries its standard input and output through the link layer until either side closes.
 - **Agent connecting out:** accept the connection and run the client over it, for example `ssh -o ProxyCommand='nc -l -p 2222' USER@x`.
 - **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session. The agent runs its own `scp` for these, so the machine needs none. A remote path is not expanded by a shell: quote one with spaces (`USER@x:'dir/a b'`), and give globs and `~` only where the machine has an `scp` of its own.
 
@@ -127,6 +140,7 @@ The file's name must start with `toybox` (or name a command), since that is how 
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.
 - `tests/smoke.sh [APE]` runs the quick checks on Linux against any build.
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
+- `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
 - The Systems workflow runs the Linux checks on x86-64 and aarch64, and the Windows and macOS checks, on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints

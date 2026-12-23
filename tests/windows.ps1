@@ -47,14 +47,14 @@ function Timed($seconds, $file, $arguments) {
 }
 [System.Environment]::OSVersion.VersionString
 (Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusSignatureVersion | Out-String).Trim()
-foreach ($n in 'toybox', 'echo', 'ECHO') { Copy-Item "$Out\toybox.com" "$work\$n.exe" -Force }
-Copy-Item "$Out\toybox.com" "$work\toybox.com" -Force
-$T = "$work\toybox.exe"
+foreach ($n in 'jumpbox', 'echo', 'ECHO') { Copy-Item "$Out\jumpbox.com" "$work\$n.exe" -Force }
+Copy-Item "$Out\jumpbox.com" "$work\jumpbox.com" -Force
+$T = "$work\jumpbox.exe"
 
 Check 'start-exe' (Timed 30 $T 'echo hi') 'hi'
-Check 'start-com' (Timed 30 "$work\toybox.com" 'echo hi') 'hi'
+Check 'start-com' (Timed 30 "$work\jumpbox.com" 'echo hi') 'hi'
 New-Item -ItemType Directory -Force "$work\d" | Out-Null
-Copy-Item "$Out\toybox.com" "$work\d\ECHO.EXE" -Force
+Copy-Item "$Out\jumpbox.com" "$work\d\ECHO.EXE" -Force
 Check 'dispatch-upper' (Timed 30 "$work\d\ECHO.EXE" 'hi') 'hi'
 # cmd passes the name as typed, so argv[0] is the relative d\ECHO.
 Check 'dispatch-backslash' (Timed 30 'cmd.exe' '/c d\ECHO hi') 'hi'
@@ -96,7 +96,7 @@ $null = Timed 30 $T 'killall sleep'
 Check 'killall' $sleep.WaitForExit(10000) 'True'
 $env:PATH = "$work;$env:PATH"
 [IO.File]::WriteAllText("$work\words", "a`nb`n")
-Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 toybox.exe echo got') -replace "\s+", ' ') 'got a got b'
+Check 'xargs-self' ((Timed 30 $T 'xargs -a words -n1 jumpbox.exe echo got') -replace "\s+", ' ') 'got a got b'
 Check 'timeout' (Timed 30 $T 'timeout 1 sleep 5') ''
 Check 'uname' (Timed 30 $T 'uname -m') 'x86_64'
 # Windows would drop the dot and space, so these must not be created.
@@ -126,7 +126,7 @@ function Direct($label, $line) {
   $r = Timed 60 'cmd.exe' "/c $line"
   "  [$label] -> [$($r.Trim())] status $script:status"
 }
-"expected: $((Get-FileHash "$Out\toybox.com").Hash.ToLower()) bytes $((Get-Item "$Out\toybox.com").Length)"
+"expected: $((Get-FileHash "$Out\jumpbox.com").Hash.ToLower()) bytes $((Get-Item "$Out\jumpbox.com").Length)"
 Copy-Item "$Out\minishell.com" "$work\minishell.exe" -Force
 function Serve($shell, [scriptblock]$commands) {
   $env:SHELL = $shell
@@ -140,11 +140,11 @@ function Serve($shell, [scriptblock]$commands) {
   "$(Read-Text $o)$(Read-Text $e)" -split "`r?`n" | Select-String -NotMatch 'must be owned' | Select-Object -Last 4
   Start-Sleep 1
 }
-$big = "$Out\toybox.com"
+$big = "$Out\jumpbox.com"
 "-- without SSH"
-Direct 'cosmo program' "toybox.exe sha256sum < `"$big`""
-Direct 'PowerShell running it' "powershell -c `"toybox.exe sha256sum`" < `"$big`""
-Direct 'minishell running it' "minishell.exe -c `"run toybox.exe sha256sum`" < `"$big`""
+Direct 'cosmo program' "jumpbox.exe sha256sum < `"$big`""
+Direct 'PowerShell running it' "powershell -c `"jumpbox.exe sha256sum`" < `"$big`""
+Direct 'minishell running it' "minishell.exe -c `"run jumpbox.exe sha256sum`" < `"$big`""
 Direct 'cosmo exit 7' 'minishell.exe -c "exit 7"'
 Direct 'native exit 7' 'exit 7'
 function Compare-Bytes($label, $file) {
@@ -167,7 +167,7 @@ foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock',
 "-- pipe to a Cosmopolitan program, without SSH"
 foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock') {
   $g = Fresh 'got.bin'
-  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$work\toybox.exe`" cat"
+  Timed 60 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$work\jumpbox.exe`" cat"
   Compare-Bytes "cosmo child, $kind $mode" $g
   $g = Fresh 'got.bin'
   Timed 120 "$work\pipeprobe.exe" "$kind $mode `"$big`" `"$g`" `"$work\minishell.exe`" -c slowcopy"
@@ -176,7 +176,7 @@ foreach ($kind in 'pipe', 'socketpair') { foreach ($mode in 'block', 'nonblock')
 Serve "$unixWork/minishell.exe" {
   Ssh 'exit 7'
   Ssh 'count' $big
-  Ssh "run $unixWork/toybox.exe sha256sum" $big
+  Ssh "run $unixWork/jumpbox.exe sha256sum" $big
   Ssh 'run /C/Windows/System32/cmd.exe /c exit 7'
 }
 Serve '/C/Program Files/Git/bin/bash.exe' {
@@ -184,11 +184,11 @@ Serve '/C/Program Files/Git/bin/bash.exe' {
   $g = Fresh 'ssh.bin'
   Ssh "`"cat > $($g -replace '\\','/')`"" $big
   Compare-Bytes 'bash cat over SSH' $g
-  Ssh "`"$($work -replace '\\','/')/toybox.exe sha256sum`"" $big
+  Ssh "`"$($work -replace '\\','/')/jumpbox.exe sha256sum`"" $big
 }
 Serve '/C/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' {
   Ssh 'exit 7'
-  Ssh "$work\toybox.exe sha256sum" $big
+  Ssh "$work\jumpbox.exe sha256sum" $big
 }
 "--- agent"
 # The agent listens for one session, served by the embedded Dropbear, and
@@ -226,17 +226,17 @@ $null = Agent-Ssh '' $me 'exit 7'
 Check 'agent-exit-status' $script:status 7
 # One quoted argument, so ssh.exe sends the command as it is.
 Check 'agent-quotes' (Agent-Ssh '' $me '"echo \"a  b\""') 'a  b'
-Check 'agent-input' (Agent-Ssh '' $me "$work\toybox.exe sha256sum" $big) $sum
+Check 'agent-input' (Agent-Ssh '' $me "$work\jumpbox.exe sha256sum" $big) $sum
 Check 'agent-any-login-name' (Agent-Ssh '' 'nosuchuser' 'echo hi') 'hi'
-Check 'agent-run-by-name' (Agent-Ssh '' $me 'toybox.exe echo hi') 'hi'
+Check 'agent-run-by-name' (Agent-Ssh '' $me 'jumpbox.exe echo hi') 'hi'
 # The fallback shell where PowerShell is missing: the binary itself, whose
 # -c runs the line with %ComSpec% unchanged.
-$fallback = "-s $unixWork/toybox.exe"
+$fallback = "-s $unixWork/jumpbox.exe"
 Check 'fallback-quotes' (Agent-Ssh $fallback $me '"echo \"a  b\""') '"a  b"'
 $null = Agent-Ssh $fallback $me 'exit 9'
 Check 'fallback-exit-status' $script:status 9
-Check 'fallback-drive-path' (Agent-Ssh $fallback $me "$work\toybox.exe echo hi") 'hi'
-Check 'fallback-input' (Agent-Ssh $fallback $me "$work\toybox.exe sha256sum" $big) $sum
+Check 'fallback-drive-path' (Agent-Ssh $fallback $me "$work\jumpbox.exe echo hi") 'hi'
+Check 'fallback-input' (Agent-Ssh $fallback $me "$work\jumpbox.exe sha256sum" $big) $sum
 Check 'fallback-exits' $script:agentExited 'True'
 # With no command, the fallback starts as a login shell and runs cmd.exe,
 # here reading a script; cmd.exe echoes each command after its prompt.
@@ -286,15 +286,23 @@ Check 'scp-download' ((Get-FileHash $down -ErrorAction SilentlyContinue).Hash -e
 # channel (-X): its keepalive and the link's timeout are off here.
 function Files-Ssh($command, $stdin) {
   $m2a = Fresh 'm2a'; $a2m = Fresh 'a2m'
-  $line = "ssh.exe $client -o `"ProxyCommand=$work\toybox.exe relay -r $a2m -w $m2a`" $me@files $command"
+  $line = "ssh.exe $client -o `"ProxyCommand=$work\jumpbox.exe relay -r $a2m -w $m2a`" $me@files $command"
   if ($stdin) { $line += " < `"$stdin`"" }
   Agent "-r $(Unix-Path $m2a) -w $(Unix-Path $a2m) -K 0 -o timeout=0" $line
 }
 Check 'files-command' (Files-Ssh 'echo hi') 'hi'
 Check 'files-exits' $script:agentExited 'True'
-Check 'files-input' (Files-Ssh "$work\toybox.exe sha256sum" $big) $sum
+Check 'files-input' (Files-Ssh "$work\jumpbox.exe sha256sum" $big) $sum
+# Several channels: one that fails, a listening port, and with -a a file pair
+# beside the program.
+Check 'several-listen' (Agent-Ssh '-c 127.0.0.1:1' $me 'echo hi') 'hi'
+$to = "$work\jumpbox.to-agent"; $from = "$work\jumpbox.from-agent"
+foreach ($f in $to, $from) { [IO.File]::WriteAllBytes($f, [byte[]]::new(65 * 4096)) }
+Check 'find-files' (Agent '-a' "ssh.exe $client -o `"ProxyCommand=$work\jumpbox.exe relay -r $from -w $to`" $me@files echo hi") 'hi'
+Check 'find-files-exits' $script:agentExited 'True'
+Remove-Item $to, $from -ErrorAction SilentlyContinue
 "--- run"
-Check 'run-c-drive-path' (Timed 30 $T "run -c `"$work\toybox.exe echo hi`"") 'hi'
+Check 'run-c-drive-path' (Timed 30 $T "run -c `"$work\jumpbox.exe echo hi`"") 'hi'
 $null = Timed 30 $T 'run -c "exit 5"'
 Check 'run-c-exit-status' $script:status 5
 Check 'run-program' (Timed 30 $T 'run cmd.exe /c echo direct') 'direct'

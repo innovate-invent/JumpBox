@@ -1,0 +1,41 @@
+Call the multiplexer jumpbox, after the file JumpBox builds, in messages
+and as the start of the file's name. A file whose name starts with toybox
+still works.
+
+diff --git a/main.c b/main.c
+index 044897c..64ef863 100644
+--- a/main.c
++++ b/main.c
+@@ -34,7 +34,8 @@ struct toy_list *toy_find(char *name)
+   if (!CFG_TOYBOX || strchr(name, '/')) return 0;
+ 
+   // Multiplexer name works as prefix, else skip first entry (it's out of order)
+-  if (!toys.which && strstart(&name, toy_list->name)) return toy_list;
++  if (!toys.which && (strstart(&name, toy_list->name)
++      || strstart(&name, "toybox"))) return toy_list;
+   bottom = 1;
+ 
+   // Binary search to find this command.
+@@ -309,6 +310,9 @@ void toybox_main(void)
+   unsigned width = 80;
+   struct toy_list *tl;
+ 
++  // The multiplexer's name in messages, and at the start of its file's name.
++  toy_list->name = "jumpbox";
++
+   // "toybox -c LINE", the form a program runs its shell in, runs
+   // "run -c LINE", so this binary can serve as a shell.
+   if (s && !strcmp(s, "-c") && (tl = toy_find("run"))) {
+diff --git a/toys/other/help.c b/toys/other/help.c
+index 64f6a02..e60b7ae 100644
+--- a/toys/other/help.c
++++ b/toys/other/help.c
+@@ -18,7 +18,7 @@ config HELP
+     -h	HTML output
+ 
+     Show usage information for toybox commands.
+-    Run "toybox" with no arguments for a list of available commands.
++    Run "jumpbox" with no arguments for a list of available commands.
+ */
+ 
+ #define FOR_help

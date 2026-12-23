@@ -90,8 +90,10 @@ jobs:
           uname -m
           chmod 755 out/*
           rc=0
-          bash tests/smoke.sh out/toybox.com || rc=1
-          bash tests/ssh.sh out/toybox.com || rc=1
+          bash tests/smoke.sh out/jumpbox.com || rc=1
+          bash tests/ssh.sh out/jumpbox.com || rc=1
+          PATH=$PATH:/usr/sbin command -v mkfs.vfat || { sudo apt-get update && sudo apt-get install -y dosfstools; }
+          bash tests/files-volume.sh out/jumpbox.com || rc=1
           exit $rc
   windows:
     needs: [plan, build]
@@ -136,6 +138,7 @@ jobs:
             # The unmodified branch is a baseline: it refuses some file names.
             bash tests/macos.sh "$d" || [ "$d" = out/portable-dev-unmodified ] || rc=1
             "$d/ape-m1" "$d/probe.com" || rc=1
-            bash tests/ssh.sh "$d/toybox.com" || rc=1
+            bash tests/ssh.sh "$d/jumpbox.com" || rc=1
+            bash tests/files-volume.sh "$d/jumpbox.com" || rc=1
           done
           exit $rc

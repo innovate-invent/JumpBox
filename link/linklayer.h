@@ -63,15 +63,27 @@ void linklayer_options_init(struct linklayer_options *o);
 // for '_' (slot-size). Returns 0, or -1 with errno EINVAL.
 int linklayer_options_set(struct linklayer_options *o, const char *key_value);
 
+// The link layer on one channel. ch and o must outlive it.
+struct link;
+
+// Returns 0 with errno set on failure: EMSGSIZE when o's mtu is too large for
+// the channel's messages.
+struct link *linklayer_open(struct channel *ch, const struct linklayer_options *o);
+void linklayer_free(struct link *l);
+
+// Read what is waiting, and return whether the side starting the session has
+// been heard: 1 once a valid packet has come, which linklayer_relay() then
+// starts from, 0 before that, and -1 with errno set on error. Sends nothing.
+int linklayer_answered(struct link *l);
+
 // Carry a session between in and out, which may be the same descriptor, and
-// the channel ch. conv is the KCP conversation ID: the side starting the
+// the channel. conv is the KCP conversation ID: the side starting the
 // session picks a random one, and the other passes 0 to take the ID of the
 // first valid packet it receives, ignoring packets with any other. Writes
 // to out need SIGPIPE ignored, so a closed out ends the session. Returns 0
 // when either side has closed, having first sent everything read from in, or
 // -1 with errno set: ETIMEDOUT when the other side stops answering, after
-// o's timeout, or when KCP gives up on a segment.
-int linklayer_relay(struct channel *ch, const struct linklayer_options *o,
-  uint32_t conv, int in, int out);
+// the timeout, or when KCP gives up on a segment.
+int linklayer_relay(struct link *l, uint32_t conv, int in, int out);
 
 #endif

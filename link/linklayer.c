@@ -75,14 +75,16 @@ int linklayer_options_set(struct linklayer_options *o, const char *key_value)
   static const struct {
     const char *key;
     size_t offset;
-    int min;
+    // The smallest value, and what it must be a multiple of if not 0.
+    int min, multiple;
   } keys[] = {
     // KCP refuses an MTU below 50 bytes (ikcp_setmtu()).
     {"mtu", offsetof(struct linklayer_options, mtu), 50},
     {"window", offsetof(struct linklayer_options, window), 1},
     {"interval", offsetof(struct linklayer_options, interval), 1},
     {"slots", offsetof(struct linklayer_options, slots), 1},
-    {"slot-size", offsetof(struct linklayer_options, slot_size), 64},
+    // Whole sectors: file pairs are read and written past the cache.
+    {"slot-size", offsetof(struct linklayer_options, slot_size), 512, 512},
     {"poll", offsetof(struct linklayer_options, poll), 1},
     {"timeout", offsetof(struct linklayer_options, timeout), 0},
   };
@@ -96,7 +98,8 @@ int linklayer_options_set(struct linklayer_options *o, const char *key_value)
     for (i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
       if (strlen(keys[i].key) != (size_t)(eq - key_value)
           || strncmp(keys[i].key, key_value, eq - key_value)) continue;
-      if (*end || v < keys[i].min || v > 1 << 24) break;
+      if (*end || v < keys[i].min || v > 1 << 24
+          || (keys[i].multiple && v % keys[i].multiple)) break;
       *(int *)((char *)o + keys[i].offset) = v;
 
       return 0;
@@ -376,52 +379,74 @@ static int link_relay(struct link *l, uint32_t conv, int in, int out)
   }
 }
 
-int linklayer_relay(struct channel *ch, const struct linklayer_options *o,
-  uint32_t conv, int in, int out)
+struct link *linklayer_open(struct channel *ch, const struct linklayer_options *o)
 {
-  struct link l = {.ch = ch, .o = o};
-  int rc = -1, saved, n, in_flags, out_flags;
+  struct link *l;
+  int n, saved;
 
   // Each packet holds one KCP output, of at most mtu bytes.
-  l.packet_size = o->mtu + PACKET_OVERHEAD;
-  if (ch->messages && l.packet_size > ch->message_size) {
+  if (ch->messages && o->mtu + PACKET_OVERHEAD > ch->message_size) {
     errno = EMSGSIZE;
-    return -1;
+    return 0;
   }
-  l.frame_size = COBS_ENCODE_DST_BUF_LEN_MAX(l.packet_size) + 1;
+  if (!(l = calloc(1, sizeof(*l)))) return 0;
+  l->ch = ch;
+  l->o = o;
+  l->packet_size = o->mtu + PACKET_OVERHEAD;
+  l->frame_size = COBS_ENCODE_DST_BUF_LEN_MAX(l->packet_size) + 1;
   // Read a window's worth from in at a time, as segments of mtu less KCP's
   // header.
   n = o->window < SEND_SEGMENTS ? o->window : SEND_SEGMENTS;
-  l.read_size = l.data_size = (size_t)(o->mtu - KCP_HEADER) * n;
-  l.packet = malloc(l.packet_size);
-  l.frame = malloc(l.frame_size);
+  l->read_size = l->data_size = (size_t)(o->mtu - KCP_HEADER) * n;
+  l->packet = malloc(l->packet_size);
+  l->frame = malloc(l->frame_size);
   // A window of frames, on stream channels.
-  l.tx_size = ch->messages ? 0 : l.frame_size * o->window;
-  l.tx = malloc(l.tx_size ? l.tx_size : 1);
-  l.rx = malloc(l.frame_size);
-  l.data = malloc(l.data_size);
+  l->tx_size = ch->messages ? 0 : l->frame_size * o->window;
+  l->tx = malloc(l->tx_size ? l->tx_size : 1);
+  l->rx = malloc(l->frame_size);
+  l->data = malloc(l->data_size);
+  if (l->packet && l->frame && l->tx && l->rx && l->data) return l;
+
+  saved = errno;
+  linklayer_free(l);
+  errno = saved;
+
+  return 0;
+}
+
+void linklayer_free(struct link *l)
+{
+  if (l->kcp) ikcp_release(l->kcp);
+  free(l->packet);
+  free(l->frame);
+  free(l->tx);
+  free(l->out_buf);
+  free(l->rx);
+  free(l->data);
+  free(l);
+}
+
+int linklayer_answered(struct link *l)
+{
+  if (!l->kcp && read_channel(l)) return -1;
+
+  return !!l->kcp;
+}
+
+int linklayer_relay(struct link *l, uint32_t conv, int in, int out)
+{
+  int rc, saved, in_flags, out_flags;
+
   // Neither in nor out may block: the program at the other end of either,
   // such as Dropbear, may stop reading while it waits to write.
   in_flags = fcntl(in, F_GETFL);
   out_flags = fcntl(out, F_GETFL);
   if (in_flags < 0 || out_flags < 0 || fcntl(in, F_SETFL, in_flags | O_NONBLOCK)
-      || fcntl(out, F_SETFL, fcntl(out, F_GETFL) | O_NONBLOCK)) {
-    saved = errno;
-    goto out;
-  }
-  if (l.packet && l.frame && l.rx && l.data && l.tx) rc = link_relay(&l, conv, in, out);
-  else errno = ENOMEM;
+      || fcntl(out, F_SETFL, fcntl(out, F_GETFL) | O_NONBLOCK)) return -1;
+  rc = link_relay(l, conv, in, out);
   saved = errno;
   fcntl(in, F_SETFL, in_flags);
   fcntl(out, F_SETFL, out_flags);
-out:
-  if (l.kcp) ikcp_release(l.kcp);
-  free(l.packet);
-  free(l.frame);
-  free(l.tx);
-  free(l.out_buf);
-  free(l.rx);
-  free(l.data);
   errno = saved;
 
   return rc;
