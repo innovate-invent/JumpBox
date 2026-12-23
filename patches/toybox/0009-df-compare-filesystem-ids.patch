@@ -1,0 +1,58 @@
+macOS gives every volume of an APFS volume group the same st_dev, so df
+took / and /System/Volumes/Data for one filesystem: it hid / as
+overmounted, and showed the Data volume for "df /".
+
+Compare statvfs()'s f_fsid as well as st_dev. A mount hidden under
+another reports the covering filesystem's values for both, so overmounts
+are still found.
+
+diff --git a/toys/posix/df.c b/toys/posix/df.c
+index a771f4e..9df47e0 100644
+--- a/toys/posix/df.c
++++ b/toys/posix/df.c
+@@ -135,6 +135,15 @@ static void show_mt(struct mtab_list *mt, int measuring)
+   if (*dsuapm != mt->device) free(*dsuapm);
+ }
+ 
++// macOS gives every volume of an APFS volume group (/ and
++// /System/Volumes/Data) one st_dev, observed on macOS 15, so compare the
++// filesystem ID as well.
++static int same_filesystem(struct stat *st1, struct statvfs *vfs1,
++  struct stat *st2, struct statvfs *vfs2)
++{
++  return st1->st_dev == st2->st_dev && vfs1->f_fsid == vfs2->f_fsid;
++}
++
+ void df_main(void)
+ {
+   struct mtab_list *mt, *mtstart, *mtend, *mt2, *mt3;
+@@ -154,15 +163,17 @@ void df_main(void)
+     for (measuring = 1;;) {
+       for (next = toys.optargs; *next; next++) {
+         struct stat st;
++        struct statvfs vfs;
+ 
+         // Stat it (complain if we can't).
+-        if (stat(*next, &st)) {
++        if (stat(*next, &st) || statvfs(*next, &vfs)) {
+           if (!measuring) perror_msg("'%s'", *next);
+         } else {
+           // Find and display this filesystem.  Use _last_ hit in case of
+           // overmounts (which is first hit in the reversed list).
+           for (mt = mtend, mt2 = 0; mt; mt = mt->prev) {
+-            if (!mt2 && st.st_dev == mt->stat.st_dev) mt2 = mt;
++            if (!mt2 && same_filesystem(&st, &vfs, &mt->stat, &mt->statvfs))
++              mt2 = mt;
+             if (st.st_rdev && (st.st_rdev == mt->stat.st_dev)) break;
+           }
+           show_mt(mt ? : mt2, measuring);
+@@ -175,7 +186,8 @@ void df_main(void)
+     // Loop through mount list to filter out overmounts.
+     for (mt = mtend; mt; mt = mt->prev) {
+       for (mt3 = mt, mt2 = mt->prev; mt2; mt2 = mt2->prev) {
+-        if (mt->stat.st_dev == mt2->stat.st_dev) {
++        if (same_filesystem(&mt->stat, &mt->statvfs, &mt2->stat, &mt2->statvfs))
++        {
+           // For --bind mounts, show earliest mount
+           if (!strcmp(mt->device, mt2->device)) {
+             mt3->stat.st_dev = 0;
