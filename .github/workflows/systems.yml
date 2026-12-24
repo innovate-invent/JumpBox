@@ -91,6 +91,8 @@ jobs:
           chmod 755 out/*
           rc=0
           bash tests/smoke.sh out/jumpbox.com || rc=1
+          bash tests/start.sh out/jumpbox.com || rc=1
+          bash tests/start.sh out/jumpbox.com docker.io/library/alpine:latest sh || rc=1
           bash tests/ssh.sh out/jumpbox.com || rc=1
           PATH=$PATH:/usr/sbin command -v mkfs.vfat || { sudo apt-get update && sudo apt-get install -y dosfstools; }
           bash tests/files-volume.sh out/jumpbox.com || rc=1

@@ -82,6 +82,7 @@ portable: image $(COSMOCC_BUILD)
 
 test: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/smoke.sh
+	CONTAINER_ENGINE=$(PODMAN) bash tests/start.sh $(OUT)/jumpbox.com localhost/jumpbox-test
 	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh)
 
 suites: test-image portable

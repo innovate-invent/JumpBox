@@ -44,6 +44,20 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 - `config/portable.config`: the toybox configuration.
 - `checksums/`: the checksums of cosmocc 4.0.2 (recorded by this project; no published value was found), cosmocc 3.9.2 (from Cosmopolitan's Makefile) and Zig (from ziglang.org).
 
+## Starting on Linux
+
+`jumpbox.com` holds programs for several systems, so a shell script at its start first unpacks a small loader. What it needs depends on the machine:
+
+1. **Usually:** it saves the loader as `.ape-1.10` in `TMPDIR`, or else the home directory, with `chmod` and either `dd` or `tail` and `head`. Later starts use that file. Without `chmod` it uses `cp`.
+2. **If that directory can't hold programs:** it tries `XDG_RUNTIME_DIR`, `/dev/shm`, `/tmp`, `/var/tmp`, `/run`, the file's own directory and the current one, and deletes the loader once it runs.
+3. **If nothing else works,** as when all tools or the C library are missing: it changes `jumpbox.com` itself into a program for this machine, starts it, and changes it back at once. The file must be writable. If it can't be changed back it says so, and the file runs only on this kind of machine until a later start there restores it. This also saves the loader in the first directory, or beside the file, if either allows programs.
+
+It can't start where neither the file nor any directory can be written, or where `jumpbox.com` lies on a volume that forbids programs and the tools are missing. With the C library missing, start it from `bash`: `dash` and BusyBox need the library to run any script.
+
+A program that starts `jumpbox.com` without a shell, such as Python's `subprocess`, gets `ENOEXEC`; run it as `sh jumpbox.com COMMAND`.
+
+`jumpbox.com --assimilate` turns the file into a program for this kind of machine for good. Use it on a copy.
+
 ## Remote Sessions
 
 `jumpbox.com agent` serves one SSH session and exits. The session runs as the user who started the agent, whatever login name the client gives; only public-key login is accepted, with Ed25519 keys. A host key is generated for each run and kept in memory.
@@ -135,6 +149,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 ## Testing
 
 - `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client. Serial lines are simulated, clean and noisy, by `tests/serial-line.py`, which joins two pseudo-terminals.
+- `tests/start.sh [APE [IMAGE [SHELL]]]` starts the file in Linux containers that lack tools, the C library or usable directories. It needs `podman` or `docker`, and is part of `make test`.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.
@@ -146,7 +161,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 ## Constraints
 
 - Only x86-64 and aarch64. Tested on Linux; a few commands on macOS 15 (Apple Silicon).
-- A first start on Linux needs a shell, `dd`, `gzip`, `mkdir`, `chmod` and `mv`. On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
+- Linux needs a shell to start the file; see [Starting on Linux](#starting-on-linux). On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
 - `df` lists mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported.
