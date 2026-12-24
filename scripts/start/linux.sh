@@ -81,10 +81,13 @@ return 1
 }
 if [ -w "$o" ] && [ -x "$o" ] && [ -e /proc/self/exe ]; then
 # First a trial, which also changes the file back and keeps the loader if it
-# can. Starting fails while another start writes the header, so try again.
+# can. Starting fails while another start writes the header, so try again: many
+# times, as on a busy machine that start may have to wait for its turn. It may
+# also have kept the loader by now.
 i=0
-while [ $i -lt 50 ]; do
+while [ $i -lt 1000 ]; do
 i=$((i+1))
+jb_kept && exec "$t" "$o" "$@"
 jb_convert && ( exec "$o" true ) 2>/dev/null || continue
 jb_kept && exec "$t" "$o" "$@"
 jb_convert

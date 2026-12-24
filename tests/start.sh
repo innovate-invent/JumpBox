@@ -9,6 +9,8 @@ ape=$(cd "$(dirname "${1:-build/out/jumpbox.com}")" && pwd)/$(basename "${1:-bui
 image=${2:-docker.io/library/debian:stable-slim}
 shell=${3:-bash}
 engine=${CONTAINER_ENGINE:-$(command -v podman || command -v docker)}
+# Fetched first, so that no case prints the progress.
+"$engine" image inspect "$image" >/dev/null 2>&1 || "$engine" pull -q "$image" >/dev/null || exit 1
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # Containers at a time.
 JOBS=${JOBS:-8}
@@ -63,8 +65,10 @@ case_ start-no-tools-status '1 portable' 'copy; (PATH=/none; $J false; echo $?);
 [ $shell = sh ] || case_ start-no-libc 'works again portable' 'copy; cp /bin/cmp /opt/cmp 2>/dev/null; no_libc; $J echo works; $J echo again; $J cmp /jumpbox $J && echo portable'
 # Later starts are ordinary ones, through a kept loader.
 case_ start-keeps-loader 'works yes again' 'copy; (PATH=/none; $J echo works); [ -x /opt/j/.ape-1.10 ] || [ -x ~/.ape-1.10 ] && echo yes; (PATH=/none; $J echo again)'
-# Several at once, over and over.
-case_ start-many-at-once '40 portable' 'copy; (PATH=/none; for i in 1 2 3 4 5; do for k in 1 2 3 4 5 6 7 8; do $J echo x & done; wait; done > /tmp/out); grep -c x /tmp/out; same'
+# Several at once, over and over. A shell that opens the file just while another
+# start has it converted takes the program for a script and fails, before the
+# start script can do anything; starting again must work.
+case_ start-many-at-once '40 portable' 'copy; (PATH=/none; for i in 1 2 3 4 5; do for k in 1 2 3 4 5 6 7 8; do { $J echo x || $J echo x || $J echo x; } 2>/dev/null & done; wait; done > /tmp/out); grep -c x /tmp/out; same'
 cp "$ape" "$work/own.com"; chmod 755 "$work/own.com"
 # The file is writable but its directory isn't: changed back in place.
 case_ start-directory-readonly 'works portable' 'cd /; (PATH=/none; /mnt/jumpbox.com echo works); cmp -s /jumpbox /mnt/jumpbox.com && echo portable' $RO --tmpfs /root:ro -v "$work/own.com:/mnt/jumpbox.com"
@@ -79,6 +83,11 @@ case_ start-stays-converted 'works 1 ELF' '(PATH=/none; /mnt/jumpbox.com echo wo
 # converted on request stays converted.
 case_ start-repairs 'ELF works portable' 'copy; h=$(grep -a -m1 -o "h='"'"'[^'"'"']*" $J | head -1); m=$(uname -m); [ $m = x86_64 ] || h=$(grep -a -o "h='"'"'[^'"'"']*" $J | sed -n 2p); printf "${h#???}" 1<>$J; head -c4 $J | tail -c3; echo; $J echo works; same'
 case_ start-assimilated-stays 'works changed' 'copy; $J --assimilate; $J echo works; same'
+# It gives the header of the machine it runs on: e_machine is 62 for x86-64 and
+# 183 for aarch64.
+for m in x86_64:62 aarch64:183; do
+  case_ start-assimilate-${m%:*} "${m#*:}" "copy; mkdir /opt/bin; printf '#!/bin/sh\necho ${m%:*}\n' > /opt/bin/uname; chmod 755 /opt/bin/uname; PATH=/opt/bin:\$PATH \$SH \$J --assimilate; od -An -tu1 -j18 -N1 \$J | tr -d ' '"
+done
 case_ start-hard-link 'works portable portable' 'copy; ln $J /opt/other; (PATH=/none; $J echo works); same; J=/opt/other; same'
 # Nothing can work: say so, and leave the file alone.
 case_ start-impossible '126 1' 'e=$(PATH=/none; /jumpbox echo hi 2>&1); echo $?; echo "$e" | grep -c "cannot start"'
