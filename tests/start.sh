@@ -84,9 +84,10 @@ case_ start-stays-converted 'works 1 ELF' '(PATH=/none; /mnt/jumpbox.com echo wo
 case_ start-repairs 'ELF works portable' 'copy; h=$(grep -a -m1 -o "h='"'"'[^'"'"']*" $J | head -1); m=$(uname -m); [ $m = x86_64 ] || h=$(grep -a -o "h='"'"'[^'"'"']*" $J | sed -n 2p); printf "${h#???}" 1<>$J; head -c4 $J | tail -c3; echo; $J echo works; same'
 case_ start-assimilated-stays 'works changed' 'copy; $J --assimilate; $J echo works; same'
 # It gives the header of the machine it runs on: e_machine is 62 for x86-64 and
-# 183 for aarch64.
+# 183 for aarch64. e_phentsize, near the end, is 56 unless the shell's printf
+# made some earlier field longer or shorter.
 for m in x86_64:62 aarch64:183; do
-  case_ start-assimilate-${m%:*} "${m#*:}" "copy; mkdir /opt/bin; printf '#!/bin/sh\necho ${m%:*}\n' > /opt/bin/uname; chmod 755 /opt/bin/uname; PATH=/opt/bin:\$PATH \$SH \$J --assimilate; od -An -tu1 -j18 -N1 \$J | tr -d ' '"
+  case_ start-assimilate-${m%:*} "${m#*:} 56" "copy; mkdir /opt/bin; printf '#!/bin/sh\necho ${m%:*}\n' > /opt/bin/uname; chmod 755 /opt/bin/uname; PATH=/opt/bin:\$PATH \$SH \$J --assimilate; echo \$(od -An -tu1 -j18 -N1 \$J) \$(od -An -tu1 -j54 -N1 \$J)"
 done
 case_ start-hard-link 'works portable portable' 'copy; ln $J /opt/other; (PATH=/none; $J echo works); same; J=/opt/other; same'
 # Nothing can work: say so, and leave the file alone.
