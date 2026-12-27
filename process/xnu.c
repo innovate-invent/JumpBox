@@ -130,32 +130,6 @@ static uint64_t process_xnu_timebase(void)
   return hz;
 }
 
-// Read every process's record. Returns how many, or -1 with errno set; free
-// *list afterwards.
-static long process_xnu_read_all(struct process_xnu_kinfo **list)
-{
-  int name[] = {PROCESS_XNU_CTL_KERN, PROCESS_XNU_KERN_PROC,
-    PROCESS_XNU_KERN_PROC_ALL, 0};
-  size_t size;
-  void *new;
-
-  *list = 0;
-  for (;;) {
-    if (sysctl(name, 4, 0, &size, 0, 0)) break;
-    // Leave room for processes started since the size was read.
-    size += size/4;
-    if (!(new = realloc(*list, size))) break;
-    *list = new;
-    if (!sysctl(name, 4, *list, &size, 0, 0)) return size/sizeof(**list);
-    // ENOMEM: even more started, so ask for the size again.
-    if (errno != ENOMEM) break;
-  }
-  free(*list);
-  *list = 0;
-
-  return -1;
-}
-
 // Point info->cmdline at pid's arguments within buf, which holds
 // PROCESS_XNU_ARGS_MAX bytes. Only the owner and root may read them.
 static void process_xnu_cmdline(struct process_info *info, char *buf)
@@ -189,7 +163,7 @@ static void process_xnu_cmdline(struct process_info *info, char *buf)
 // executable's path, which any user may ask for.
 static void process_xnu_name(struct process_info *info, char *comm, size_t len)
 {
-  char path[PROCESS_XNU_PATH_MAX+1] = {0}, *base;
+  char path[PROCESS_XNU_PATH_MAX+1] = {0};
 
   len = strnlen(comm, len);
   memcpy(info->name, comm, len);
@@ -197,11 +171,7 @@ static void process_xnu_name(struct process_info *info, char *comm, size_t len)
   if (len < 16
       || process_xnu_pidinfo(info->pid, PROCESS_XNU_PIDPATHINFO, path,
         PROCESS_XNU_PATH_MAX) == -1) return;
-  base = strrchr(path, '/');
-  base = base ? base+1 : path;
-  // A file renamed since it was started no longer matches the name.
-  if (!strncmp(base, info->name, len)) strlcpy(info->name, base,
-    sizeof(info->name));
+  process_name_complete(info, path);
 }
 
 static char process_xnu_state(int stat, struct process_xnu_taskinfo *task)
@@ -224,16 +194,18 @@ int process_list_xnu(int (*callback)(struct process_info *info, void *arg),
   struct process_xnu_taskinfo task;
   struct process_info info;
   uint64_t hz = process_xnu_timebase();
-  long count = process_xnu_read_all(&list);
+  int all[] = {PROCESS_XNU_CTL_KERN, PROCESS_XNU_KERN_PROC,
+    PROCESS_XNU_KERN_PROC_ALL, 0};
+  size_t size;
   char *args;
   int readable;
 
-  if (count == -1) return -1;
+  if (!(list = process_sysctl_read(all, 4, &size))) return -1;
   if (!(args = malloc(PROCESS_XNU_ARGS_MAX))) {
     free(list);
     return -1;
   }
-  for (k = list; k < list+count; k++) {
+  for (k = list; k < list+size/sizeof(*list); k++) {
     memset(&info, 0, sizeof(info));
     info.pid = k->pid;
     info.ppid = k->ppid;
