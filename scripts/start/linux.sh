@@ -13,10 +13,11 @@ c="${TMPDIR:-${HOME:-.}}/.ape-1.10"
 # see that a mount is noexec.
 jb_runs() { "$t" -h >/dev/null 2>&1; }
 # Find a loader kept by an earlier start, if this user's own: another user
-# could plant one where the directory is shared.
+# could plant one where the directory is shared. An empty file would run, as a
+# script that does nothing.
 jb_kept() {
 for t in "$c" "${o%/*}/.ape-1.10"; do
-[ -O "$t" ] && [ -f "$t" ] && jb_runs && return
+[ -O "$t" ] && [ -f "$t" ] && [ -s "$t" ] && jb_runs && return
 done
 return 1
 }
@@ -42,9 +43,13 @@ umask 077
 # > creates files only, and >| overwrites.
 set -C
 jb_extract() { { dd if="$o" skip=$s count=$n bs=1 || tail -c +$((s+1)) "$o" | head -c $n; } >|"$t" 2>/dev/null; }
+jb_have() { type "$1" >/dev/null 2>&1; }
 # Make $t the loader, unless it exists. Without chmod, a copied program lends
-# its mode.
+# its mode. Without the tools for either step no file is made, as there may be
+# no rm to delete it with.
 jb_loader() {
+jb_have chmod || jb_have cp || return 1
+jb_have dd || { jb_have tail && jb_have head; } || return 1
 { true >"$t"; } 2>/dev/null || return 1
 jb_extract
 chmod 700 "$t" 2>/dev/null || { cp -p /bin/sh "$t" 2>/dev/null && jb_extract; }

@@ -19,7 +19,8 @@ JOBS=${JOBS:-8}
 cat > "$work/lib.sh" <<'LIB'
 J=/opt/j/jumpbox.com
 copy(){ mkdir -p /opt/j; cp /jumpbox $J; chmod 755 $J; }
-remove(){ for x; do rm -f /bin/$x /usr/bin/$x; done; }
+# bash runs the file in a copy of itself, which remembers where programs were.
+remove(){ for x; do rm -f /bin/$x /usr/bin/$x; done; hash -r; }
 no_libc(){ rm -f /lib/*-linux-gnu*/libc.so.6 /usr/lib/*-linux-gnu*/libc.so.6; }
 # Prints "portable" if J is still, or again, the file it was. JumpBox's own cmp
 # runs through the start being tested, so a case calls this with tools in place.
@@ -65,6 +66,11 @@ case_ start-no-tools-status '1 portable' 'copy; (PATH=/none; $J false; echo $?);
 [ $shell = sh ] || case_ start-no-libc 'works again portable' 'copy; cp /bin/cmp /opt/cmp 2>/dev/null; no_libc; $J echo works; $J echo again; $J cmp /jumpbox $J && echo portable'
 # Later starts are ordinary ones, through a kept loader.
 case_ start-keeps-loader 'works yes again' 'copy; (PATH=/none; $J echo works); [ -x /opt/j/.ape-1.10 ] || [ -x ~/.ape-1.10 ] && echo yes; (PATH=/none; $J echo again)'
+# A loader that couldn't be made, and without rm couldn't be deleted, mustn't
+# be taken for one that runs, nor keep a working one from being saved.
+case_ start-no-extract-rm 'hi kept again portable' 'copy; remove dd tail rm; $J echo hi; [ -x ~/.ape-1.10 ] && [ -s ~/.ape-1.10 ] && echo kept; $J echo again; same'
+case_ start-no-mode-rm 'hi kept again portable 0' 'copy; remove chmod cp rm; $J echo hi; [ -x ~/.ape-1.10 ] && echo kept; $J echo again; same; ls -A ~ /tmp /dev/shm /opt/j | grep -c "[.]ape[.]"'
+[ $shell = sh ] || case_ start-no-libc-keeps-loader 'works kept' 'copy; no_libc; $J echo works; [ -x ~/.ape-1.10 ] && [ -s ~/.ape-1.10 ] && echo kept'
 # Several at once, over and over. A shell that opens the file just while another
 # start has it converted takes the program for a script and fails, before the
 # start script can do anything; starting again must work.

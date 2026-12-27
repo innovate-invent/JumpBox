@@ -122,15 +122,20 @@ static void start_through_loader(char *path, int argc, char **argv)
   free(args);
 }
 
-// Keep the loader in dir, so that the next start needn't convert the file.
+// Keep the loader in dir, so that the next start needn't convert the file. One
+// there that the start script wouldn't use, being empty, not executable or
+// another user's, is replaced: the script may have failed to make it, and to
+// delete it.
 static void start_keep_loader(const char *dir, int length)
 {
   char path[PATH_MAX], new[PATH_MAX];
+  struct stat st;
   int fd;
 
   if (snprintf(path, sizeof(path), "%.*s/" LOADER, length, dir) >= sizeof(path)
     || snprintf(new, sizeof(new), "%s.%d", path, getpid()) >= sizeof(new)
-    || !access(path, F_OK)
+    || (!stat(path, &st) && st.st_uid == geteuid() && st.st_size
+      && !access(path, X_OK))
     || (fd = open(new, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0700)) < 0) return;
   // access() refuses on a noexec mount.
   if (start_copy_loader(fd) | close(fd) || access(new, X_OK)
