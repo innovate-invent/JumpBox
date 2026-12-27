@@ -87,6 +87,12 @@ ours=$($T ps -o time= -p $B 2>&1 | awk -F: '{print $NF+0}'); kill $B
 check ps-time "$(awk -v t="$ours" 'BEGIN {print (t >= 1 && t <= 4)}')" 1
 check ps-all "$($T ps -A -o pid=,comm= 2>&1 | grep -c '^ *1 launchd')" 1
 check pidof "$($T pidof sleep 2>&1 | grep -cw $S)" 1
+# The system's accounts, which /etc/passwd lists.
+check id-account "$($T id -u _www 2>&1)" "$(id -u _www)"
+check id-nobody "$($T id -u nobody 2>&1)" "$(id -u nobody)"
+check id-self "$($T id -un 2>&1)" "$(id -un)"
+W=$(ps -A -o pid=,user= | awk '$2 ~ /^_/ {print $1; exit}')
+check ps-account "$($T ps -o user= -p "$W" 2>&1 | cut -c1 | tr -d ' ')" _
 check pgrep "$($T pgrep sleep 2>&1 | grep -cx $S)" 1
 check pwdx "$($T pwdx $S 2>&1)" "$S: $(pwd -P)"
 $T killall sleep; wait $S; check killall "$?" 143
