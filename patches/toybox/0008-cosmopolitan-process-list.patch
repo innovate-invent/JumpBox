@@ -9,6 +9,9 @@ pidof and killall, matches a process's file name or argv[0], and on
 Windows its file name without ".exe" in any case. pwdx asks
 process_cwd().
 
+ps -u and its relatives ask process_uid_byname() about a name the user
+database doesn't list.
+
 diff --git a/lib/lib.c b/lib/lib.c
 index 1bfed02..ae46a38 100644
 --- a/lib/lib.c
@@ -102,7 +105,7 @@ index 9875af9..fbbb714 100644
        toys.exitval = 1;
      }
 diff --git a/toys/posix/ps.c b/toys/posix/ps.c
-index 582f76c..36cc99f 100644
+index 582f76c..c2837e0 100644
 --- a/toys/posix/ps.c
 +++ b/toys/posix/ps.c
 @@ -505,6 +505,40 @@ static int ps_match_process(long long *slot)
@@ -273,7 +276,24 @@ index 582f76c..36cc99f 100644
  // wrapper for get_ps() that also collects threads under each processes
  static int get_threads(struct dirtree *new)
  {
-@@ -1399,8 +1546,7 @@ void ps_main(void)
+@@ -1237,6 +1384,16 @@ static char *parse_rest(void *data, char *str, int len)
+ 
+         return 0;
+       }
++#ifdef __COSMOPOLITAN__
++      // An account the user database doesn't list, on Windows.
++      uid_t uid;
++
++      if (!process_uid_byname(name, &uid)) {
++        ll[pl->len++] = uid;
++
++        return 0;
++      }
++#endif
+     }
+   }
+ 
+@@ -1399,8 +1556,7 @@ void ps_main(void)
      printf("%.*s\n", TT.width, toybuf);
    if (!(FLAG(k)||FLAG(M))) TT.show_process = show_ps;
    TT.match_process = ps_match_process;
@@ -283,7 +303,7 @@ index 582f76c..36cc99f 100644
        ? get_threads : get_ps);
  
    if ((dt != DIRTREE_ABORTVAL) && (FLAG(k)||FLAG(M))) {
-@@ -1981,7 +2127,7 @@ void pgrep_main(void)
+@@ -1981,7 +2137,7 @@ void pgrep_main(void)
    // pgrep should return failure if there are no matches.
    toys.exitval = 1;
  

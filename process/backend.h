@@ -7,6 +7,8 @@
 int process_list_nt(int (*callback)(struct process_info *info, void *arg),
   void *arg);
 
+int process_uid_byname_nt(const char *name, uid_t *uid);
+
 int process_list_xnu(int (*callback)(struct process_info *info, void *arg),
   void *arg);
 int process_cwd_xnu(pid_t pid, char *buf, size_t size);

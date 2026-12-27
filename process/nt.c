@@ -45,12 +45,37 @@ struct process_nt_token_user {
   uint32_t attributes;
 };
 
-// Neither is among Cosmopolitan's imports; both are in advapi32.
+// None is among Cosmopolitan's imports; all are in advapi32.
 typedef int32_t __attribute__((__ms_abi__)) (*process_token_information_fn)(
   int64_t, int, void *, uint32_t, uint32_t *);
 typedef int32_t __attribute__((__ms_abi__)) (*process_lookup_sid_fn)(
   const char16_t *, void *, char16_t *, uint32_t *, char16_t *, uint32_t *,
   int *);
+typedef int32_t __attribute__((__ms_abi__)) (*process_lookup_name_fn)(
+  const char16_t *, const char16_t *, void *, uint32_t *, char16_t *,
+  uint32_t *, int *);
+
+static struct {
+  process_token_information_fn token_information;
+  process_lookup_sid_fn lookup_sid;
+  process_lookup_name_fn lookup_name;
+} process_nt_advapi32;
+
+// Whether advapi32's functions could be found.
+static int process_nt_advapi32_load(void)
+{
+  int64_t dll;
+
+  if (process_nt_advapi32.lookup_name) return 1;
+  if (!(dll = LoadLibraryA("advapi32.dll"))) return 0;
+  process_nt_advapi32.token_information =
+    GetProcAddress(dll, "GetTokenInformation");
+  process_nt_advapi32.lookup_sid = GetProcAddress(dll, "LookupAccountSidW");
+  process_nt_advapi32.lookup_name = GetProcAddress(dll, "LookupAccountNameW");
+
+  return process_nt_advapi32.token_information
+    && process_nt_advapi32.lookup_sid && process_nt_advapi32.lookup_name;
+}
 
 static long long process_nt_ms(struct NtFileTime t)
 {
@@ -106,38 +131,73 @@ static void process_nt_cmdline(int64_t h, struct process_info *info)
   free(u);
 }
 
-// The owner's name, and a uid made from it as Cosmopolitan makes the
+// An account's name, and a uid made from it as Cosmopolitan makes the
 // current user's (sys_getuid_nt() in libc/calls/getuid-nt.c, 4.0.2: FNV-1
 // of the first size/2 bytes of the name, where size counts the terminating
 // NUL, masked to 15 bits and never 0), so the current user's processes get
-// getuid() and others a number of their own.
-static void process_nt_owner(int64_t h, struct process_info *info)
+// getuid() and others a number of their own. user holds PROCESS_USER_MAX
+// bytes. Returns 0, or -1 if the account has no name.
+static int process_nt_account(void *sid, char *user, uid_t *uid)
 {
-  static process_token_information_fn get_token_information;
-  static process_lookup_sid_fn lookup_account_sid;
-  char buf[256], *p;
   char16_t name[PROCESS_USER_MAX], domain[256];
-  uint32_t size, name_len = PROCESS_USER_MAX, domain_len = 256;
-  int64_t token, advapi32;
+  uint32_t name_len = PROCESS_USER_MAX, domain_len = 256;
+  char *login;
   int use;
 
-  if (!get_token_information) {
-    if (!(advapi32 = LoadLibraryA("advapi32.dll"))) return;
-    get_token_information = GetProcAddress(advapi32, "GetTokenInformation");
-    lookup_account_sid = GetProcAddress(advapi32, "LookupAccountSidW");
-    if (!get_token_information || !lookup_account_sid) return;
-  }
+  if (!process_nt_advapi32.lookup_sid(0, sid, name, &name_len, domain,
+      &domain_len, &use)) return -1;
+  tprecode16to8(user, PROCESS_USER_MAX, name);
+  *uid = __fnv(name, (name_len+1)>>1) & 32767;
+  if (!*uid) *uid = 1;
+  // Account names don't differ by case alone.
+  if ((login = getlogin()) && !strcasecmp(login, user)) *uid = getuid();
+
+  return 0;
+}
+
+static void process_nt_owner(int64_t h, struct process_info *info)
+{
+  char buf[256];
+  uint32_t size;
+  int64_t token;
+
+  if (!process_nt_advapi32_load()) return;
   if (!OpenProcessToken(h, kNtTokenQuery, &token)) return;
-  if (get_token_information(token, kNtTokenUser, buf, sizeof(buf), &size)
-      && lookup_account_sid(0, ((struct process_nt_token_user *)buf)->sid,
-           name, &name_len, domain, &domain_len, &use)) {
-    tprecode16to8(info->user, sizeof(info->user), name);
-    info->uid = __fnv(name, (name_len+1)>>1) & 32767;
-    if (!info->uid) info->uid = 1;
-    // Account names don't differ by case alone.
-    if ((p = getlogin()) && !strcasecmp(p, info->user)) info->uid = getuid();
-  }
+  if (process_nt_advapi32.token_information(token, kNtTokenUser, buf,
+      sizeof(buf), &size))
+    process_nt_account(((struct process_nt_token_user *)buf)->sid, info->user,
+      &info->uid);
   CloseHandle(token);
+}
+
+// Go through the account's SID to its name as Windows spells it, which the
+// uid is made from.
+int process_uid_byname_nt(const char *name, uid_t *uid)
+{
+  char16_t name16[PROCESS_USER_MAX], domain[256];
+  uint32_t domain_len = 256, sid_len;
+  char sid[256], user[PROCESS_USER_MAX];
+  int use;
+
+  sid_len = sizeof(sid);
+  if (!process_nt_advapi32_load()) {
+    errno = ENOSYS;
+    return -1;
+  }
+  // A name cut short could be another account's.
+  if (strlen(name) >= PROCESS_USER_MAX) {
+    errno = ENOENT;
+    return -1;
+  }
+  tprecode8to16(name16, PROCESS_USER_MAX, name);
+  if (!process_nt_advapi32.lookup_name(0, name16, sid, &sid_len, domain,
+        &domain_len, &use)
+      || process_nt_account(sid, user, uid)) {
+    errno = ENOENT;
+    return -1;
+  }
+
+  return 0;
 }
 
 int process_list_nt(int (*callback)(struct process_info *info, void *arg),

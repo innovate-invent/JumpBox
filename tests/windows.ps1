@@ -94,6 +94,10 @@ Check 'ps-system' ((Timed 30 $T 'ps -A -o pid=,comm=') -match '(?m)^\s*4\s+Syste
 Check 'ps-pid' ((Timed 30 $T "ps -o pid= -p $($sleep.Id)").Trim()) "$($sleep.Id)"
 Check 'pidof' (Timed 30 $T 'pidof sleep') "$($sleep.Id)"
 Check 'pgrep' (Timed 30 $T 'pgrep -l sleep') "$($sleep.Id) sleep.exe"
+Check 'pgrep-user' (Timed 30 $T "pgrep -u $($env:USERNAME.ToUpper()) sleep") "$($sleep.Id)"
+# An account other than the current user's, in any case.
+Check 'ps-account' (((Timed 30 $T 'ps -u system -o user=') -split '\s+' | Where-Object { $_ } | Sort-Object -Unique) -join ' ') 'SYSTEM'
+Check 'ps-no-account' ((Timed 30 $T 'ps -u no-such-account') -match 'bad -u') $true
 Check 'ps-user' ((Timed 30 $T "ps -o user= -p $($sleep.Id)").Trim()) $env:USERNAME
 $null = Timed 30 $T 'killall sleep'
 Check 'killall' $sleep.WaitForExit(10000) 'True'

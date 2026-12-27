@@ -32,6 +32,11 @@ struct process_info {
 int process_list(int (*callback)(struct process_info *info, void *arg),
   void *arg);
 
+// Find the uid that process_list() gives the processes of an account the user
+// database doesn't list. Returns 0, or -1 with errno set (ENOENT where there
+// is no such account, ENOSYS where the user database lists them all).
+int process_uid_byname(const char *name, uid_t *uid);
+
 // Write pid's working directory to buf. Returns 0, or -1 with errno set.
 int process_cwd(pid_t pid, char *buf, size_t size);
 
