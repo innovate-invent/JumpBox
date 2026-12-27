@@ -219,7 +219,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - Linux needs a shell to start the file; see [Starting on Linux](#starting-on-linux). On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
-- `df` lists mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported.
+- `df` and `mount` list mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported. Mounting and unmounting (`mount DEVICE DIR`, `umount`) work only on Linux and are refused elsewhere; `UUID=` and `LABEL=` devices and image files need the machine's own `blkid` and `losetup`.
 - `cp --preserve=xattr`, `mv` and `tar --selinux` keep extended attributes on Linux and macOS only.
 - `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux, macOS and Windows; elsewhere they refuse. On macOS only root sees other users' command lines, sizes, CPU times and working directories (`pwdx`), and users other than the current one and the system's own accounts show as numbers. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, and `pwdx` refuses. Windows gives `id` no groups but the current user's own. `top` is Linux-only.
 

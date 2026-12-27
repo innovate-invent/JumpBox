@@ -82,6 +82,9 @@ Check 'getconf' (Timed 30 $T 'getconf PAGESIZE') '4096'
 Check 'w' ((Timed 30 $T 'w').Substring(0, 4)) 'USER'
 # The mount table, which Cosmopolitan builds with one line per drive.
 Check 'df' ((Timed 30 $T 'df') -match '(?m)^C:\s.*\s/c$') $true
+Check 'mount' ((Timed 30 $T 'mount') -match '(?m)^C: on /c type ') $true
+Check 'mount-refused' (Timed 30 $T 'mount -t ntfs C: /x') "mount: only for Linux: use this system's own command"
+Check 'umount-refused' (Timed 30 $T 'umount /x') "umount: only for Linux: use this system's own command"
 # The current user's own group, as Windows has no group database here.
 Check 'id-group' ((Timed 30 $T 'id -gn').Trim()) $env:USERNAME
 Check 'id' ((Timed 30 $T 'id') -match '^uid=(\d+)\((.+)\) gid=\1\(\2\) groups=\1\(\2\)\s*$') $true

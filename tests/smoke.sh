@@ -85,6 +85,7 @@ if python3 -c 'import os; os.setxattr("d/f", "user.jumpbox", b"kept")' 2>/dev/nu
   t cp-xattr "$T cp --preserve=xattr d/f xa && python3 -c 'import os; print(os.getxattr(\"xa\", \"user.jumpbox\").decode())'" kept
   t cp-no-xattr "$T cp d/f xb && python3 -c 'import os; print(os.listxattr(\"xb\"))'" "[]"
 else echo "skip cp-xattr: no user attributes here"; fi
+t mount "$T mount | grep -c ' on / type '" 1
 # run: a command line with the system's interpreter, or a program directly.
 t run-c "$T run -c 'echo \"a  b\"; exit 3'; echo \$?" "a  b
 3"

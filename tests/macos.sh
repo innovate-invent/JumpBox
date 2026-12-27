@@ -56,6 +56,9 @@ check df "$($T df / 2>&1 | tail -1 | awk '{print $NF}')" /
 check df-all "$($T df 2>&1 | grep -c ' /$')" 1
 # The Data volume shares its device number with /, so look for both.
 check df-data "$($T df /System/Volumes/Data 2>&1 | tail -1 | awk '{print $NF}')" /System/Volumes/Data
+check mount "$($T mount 2>&1 | grep -c ' on / type apfs')" 1
+check mount-refused "$($T mount -t apfs /dev/none /none 2>&1)" "mount: only for Linux: use this system's own command"
+check umount-refused "$($T umount /none 2>&1)" "umount: only for Linux: use this system's own command"
 # When df can't find the root, show the mount table and each mount's device
 # number and filesystem ID, to tell the two apart.
 if ! $T df 2>&1 | grep -q ' /$'; then
