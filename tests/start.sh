@@ -83,6 +83,15 @@ case_ start-stays-converted 'works 1 ELF' '(PATH=/none; /mnt/jumpbox.com echo wo
 # converted on request stays converted.
 case_ start-repairs 'ELF works portable' 'copy; h=$(grep -a -m1 -o "h='"'"'[^'"'"']*" $J | head -1); m=$(uname -m); [ $m = x86_64 ] || h=$(grep -a -o "h='"'"'[^'"'"']*" $J | sed -n 2p); printf "${h#???}" 1<>$J; head -c4 $J | tail -c3; echo; $J echo works; same'
 case_ start-assimilated-stays 'works changed' 'copy; $J --assimilate; $J echo works; same'
+# --unassimilate undoes it, in place too: with another name for the file, and
+# where only the file is writable. On a portable file it changes nothing.
+case_ start-unassimilate 'ELF portable works 755' 'copy; $J --assimilate; head -c4 $J | tail -c3; echo; $J --unassimilate; same; $J echo works; stat -c %a $J'
+case_ start-unassimilate-portable '0 portable' 'copy; $J --unassimilate; echo $?; same'
+case_ start-unassimilate-hard-link 'portable portable' 'copy; ln $J /opt/other; $J --assimilate; $J --unassimilate; same; J=/opt/other; same'
+cp "$ape" "$work/undo.com"; chmod 755 "$work/undo.com"
+case_ start-unassimilate-directory-readonly 'ELF portable' 'J=/mnt/jumpbox.com; $J --assimilate; head -c4 $J | tail -c3; echo; $J --unassimilate; same' $RO --tmpfs /root:rw,exec -v "$work/undo.com:/mnt/jumpbox.com"
+# Neither may be written: it says so, and the file still runs.
+case_ start-unassimilate-refused '1 1 ELF works' 'copy; $J --assimilate; chmod 555 $J /opt/j; $J --unassimilate 2>/tmp/err; echo $?; grep -c "change .* back: Permission denied" /tmp/err; head -c4 $J | tail -c3; echo; $J echo works' --cap-drop=DAC_OVERRIDE
 # It gives the header of the machine it runs on: e_machine is 62 for x86-64 and
 # 183 for aarch64. e_phentsize, near the end, is 56 unless the shell's printf
 # made some earlier field longer or shorter.

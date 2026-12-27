@@ -57,7 +57,7 @@ It can't start where neither the file nor any directory can be written, or where
 
 A program that starts `jumpbox.com` without a shell, such as Python's `subprocess`, gets `ENOEXEC`; run it as `sh jumpbox.com COMMAND`.
 
-`jumpbox.com --assimilate` turns the file into a program for this kind of machine for good. Use it on a copy.
+`jumpbox.com --assimilate` turns the file into a program for this kind of machine for good. `jumpbox.com --unassimilate`, run on a machine of that kind, makes the file portable again; it needs write access to the file or its directory.
 
 ## Remote Sessions
 

@@ -1,12 +1,13 @@
-// Change the program's file back after a start that had to convert it.
+// Change the program's file back after a start that had to convert it, or on
+// request with --unassimilate.
 //
 // Where nothing on a Linux machine can run Cosmopolitan's loader, the start
 // script (scripts/start/linux.sh) writes an ELF header over the file's first
 // bytes, so that the kernel can start it. The file would then run only on such
 // machines, so this puts the portable header back before main(). A mark in the
 // header tells it from a file converted on request with --assimilate, which
-// stays as it is. A file left converted by a crash is put right by its next
-// start.
+// stays as it is until --unassimilate. A file left converted by a crash is put
+// right by its next start.
 #include <cosmo.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -18,6 +19,8 @@
 #include <unistd.h>
 
 #define HEADER_SIZE 64   // bytes, an ELF header
+#define PORTABLE_ENTRY "/zip/jumpbox/header"
+#define PORTABLE_MAX 4096 // bytes, room for what --assimilate changes
 #define MARK_AT 15       // the last padding byte of e_ident
 #define MARK 'J'         // as in scripts/start/embed.py
 #define LOADER ".ape-1.10"
@@ -53,7 +56,7 @@ static int start_copy_loader(int out)
 
 // Put a portable copy in the file's place. The running program keeps the old
 // file, which can't be written while it runs. Needs a writable directory.
-static int start_replace_file(const char *path, const char *header)
+static int start_replace_file(const char *path, const char *header, int size)
 {
   char new[PATH_MAX];
   struct timespec times[2];
@@ -73,7 +76,7 @@ static int start_replace_file(const char *path, const char *header)
   times[0] = st.st_atim;
   times[1] = st.st_mtim;
   ok = !start_copy(in, out)
-    && pwrite(out, header, HEADER_SIZE, 0) == HEADER_SIZE
+    && pwrite(out, header, size, 0) == size
     // The owner before the mode, as changing it clears set-ID bits.
     && ((st.st_uid == geteuid() && st.st_gid == getegid())
       || !fchown(out, st.st_uid, st.st_gid))
@@ -90,12 +93,12 @@ static int start_replace_file(const char *path, const char *header)
 
 // Write the header into the file itself: only while the kernel runs the
 // loader, and not this file.
-static int start_write_header(const char *path, const char *header)
+static int start_write_header(const char *path, const char *header, int size)
 {
   int fd = open(path, O_WRONLY|O_CLOEXEC), ok;
 
   if (fd < 0) return -1;
-  ok = pwrite(fd, header, HEADER_SIZE, 0) == HEADER_SIZE && !fsync(fd);
+  ok = pwrite(fd, header, size, 0) == size && !fsync(fd);
   close(fd);
 
   return ok ? 0 : -1;
@@ -134,34 +137,76 @@ static void start_keep_loader(const char *dir, int length)
     || rename(new, path)) unlink(new);
 }
 
+// Read up to size bytes from the start of path. Returns how many, or -1.
+static int start_read_header(const char *path, char *header, int size)
+{
+  int fd = open(path, O_RDONLY|O_CLOEXEC), got;
+
+  if (fd < 0) return -1;
+  got = pread(fd, header, size, 0);
+  close(fd);
+
+  return got;
+}
+
+// Whether the kernel runs this file itself, and not the loader, so that it
+// can't be written.
+static int start_runs_file(const char *path)
+{
+  char exe[PATH_MAX];
+  int got = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+
+  return got > 0 && (exe[got] = 0, !strcmp(exe, path));
+}
+
+// --unassimilate: put back every byte that --assimilate changes, and exit. A
+// file that is portable already is left alone.
+static void start_unassimilate(char *path, int argc, char **argv)
+{
+  char portable[PORTABLE_MAX], header[PORTABLE_MAX];
+  int size = start_read_header(PORTABLE_ENTRY, portable, sizeof(portable));
+
+  // Whoever starts a set-user-ID program must not change it.
+  if (issetugid()) errno = EPERM;
+  else if (size >= HEADER_SIZE
+    && start_read_header(path, header, size) == size)
+  {
+    if (!memcmp(header, portable, size)
+      || !start_replace_file(path, portable, size)
+      || !start_write_header(path, portable, size)) exit(0);
+    if (IsLinux() && start_runs_file(path))
+      start_through_loader(path, argc, argv);
+  }
+  fprintf(stderr, "jumpbox: can't change %s back: %s\n", path, strerror(errno));
+  exit(1);
+}
+
 __attribute__((__constructor__))
 static void start_restore(int argc, char **argv)
 {
   char header[HEADER_SIZE], exe[PATH_MAX], *path, *dir;
   struct stat st;
-  int fd, got, converted;
+  int converted;
 
-  if (!IsLinux()) return;
   // Asked before the file is replaced: Linux then calls it "PATH (deleted)".
   path = GetProgramExecutableName();
-  if ((fd = open(path, O_RDONLY|O_CLOEXEC)) < 0) return;
-  got = pread(fd, header, sizeof(header), 0);
-  close(fd);
-  converted = got == sizeof(header) && !memcmp(header, "\177ELF", 4)
-    && header[MARK_AT] == MARK;
+  // Here rather than as a command, for what it shares with the rest.
+  if (argc == 2 && !strcmp(argv[1], "--unassimilate"))
+    start_unassimilate(path, argc, argv);
+  if (!IsLinux()) return;
+  converted = start_read_header(path, header, sizeof(header)) == sizeof(header)
+    && !memcmp(header, "\177ELF", 4) && header[MARK_AT] == MARK;
   if (!converted || issetugid()) return;
 
-  if ((fd = open("/zip/jumpbox/header", O_RDONLY)) < 0) return;
-  got = read(fd, header, sizeof(header));
-  close(fd);
-  if (got != sizeof(header)) return;
+  if (start_read_header(PORTABLE_ENTRY, header, sizeof(header))
+    != sizeof(header)) return;
 
-  if (start_replace_file(path, header) && start_write_header(path, header)) {
-    got = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+  if (start_replace_file(path, header, sizeof(header))
+    && start_write_header(path, header, sizeof(header)))
+  {
     // Already through the loader: another start has the file running, and
     // changes it back itself if it can.
-    if (got > 0 && (exe[got] = 0, !strcmp(exe, path)))
-      start_through_loader(path, argc, argv);
+    if (start_runs_file(path)) start_through_loader(path, argc, argv);
     fprintf(stderr, "jumpbox: %s runs only on this kind of machine now: it was"
       " converted to start here, and could not be changed back\n", path);
   }

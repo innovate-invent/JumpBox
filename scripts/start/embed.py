@@ -49,6 +49,15 @@ def assimilated_headers(start):
     return headers
 
 
+def converted_size(start):
+    """How many of the file's first bytes --assimilate changes."""
+    # On x86-64 macOS dd copies a Mach-O header there, longer than ELF's.
+    copies = re.findall(rb'dd if="\$o" of="\$o" bs=1 skip=\d+ +count=(\d+)', start)
+    if len(copies) != 1:
+        sys.exit('no single Mach-O header copy in the start script')
+    return max(HEADER, int(copies[0]))
+
+
 def store(ape, entry, data):
     """Store data in the zip uncompressed, and return its offset in APE."""
     with zipfile.ZipFile(ape, 'a') as z:
@@ -68,7 +77,8 @@ def loaders(ape, macos, x86_64, aarch64):
     if set(re.findall(rb'/\.ape-([0-9.]+)', start)) != {b'1.10'}:
         sys.exit("the start scripts' loader version differs from Cosmopolitan's")
     values = {'HEADER': octal(start[:HEADER])}
-    store(ape, 'jumpbox/header', start[:HEADER])
+    portable = start[:converted_size(start)]
+    store(ape, 'jumpbox/header', portable)
     for name, header in assimilated_headers(start).items():
         values[f'{name}_HEADER'] = octal(header)
     for name, entry, data in (
@@ -86,6 +96,8 @@ def loaders(ape, macos, x86_64, aarch64):
         if at < 0 or image.find(marker, at + 1) >= 0 or len(value) > len(marker):
             sys.exit(f'@{name}@ missing, not unique or too narrow')
         image[at:at + len(marker)] = value.encode().ljust(len(marker))
+    if image[:len(portable)] != portable:
+        sys.exit('a name lies within the bytes that --assimilate changes')
     if len(assimilated_headers(bytes(image[:SCAN_MAX]))) != 2:
         sys.exit(f'the start scripts leave no room in the first {SCAN_MAX} bytes')
     open(ape, 'wb').write(image)
