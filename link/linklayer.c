@@ -337,7 +337,9 @@ static int link_relay(struct link *l, uint32_t conv, int in, int out)
         return -1;
       }
       // Everything read from in has been acknowledged: say goodbye.
-      if (l->out_closed) local_eof = 1;
+      // When in and out are one socket, its other end has gone, and what that
+      // left behind is still there to read, up to the end.
+      if (l->out_closed && in != out) local_eof = 1;
       if (local_eof && !ikcp_waitsnd(l->kcp)) {
         put32((unsigned char *)closing, l->kcp->conv);
         for (i = 0; i < CLOSE_REPEAT; i++)

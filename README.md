@@ -137,7 +137,7 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 ssh -o ServerAliveInterval=30 -o ProxyCommand='jumpbox.com relay -s -r /dev/ffs/ep2 -w /dev/ffs/ep1' USER@x
 ```
 
-It may start before the host has set the device up, and ends with "Cannot send after transport endpoint shutdown" when the device is unplugged. The file it reads is locked (`flock()`) until it ends, so a session started at once waits up to `lock-wait` for the last one to finish. Windows refuses `-s` with "Function not implemented".
+It may start before the host has set the device up, and ends with "Cannot send after transport endpoint shutdown" when the device is unplugged. The file it reads is locked (`flock()`) until it ends, so a session started at once waits up to `lock-wait` for the last one to finish. macOS has no such locks for named pipes: wait there until the last `relay` has ended. Windows refuses `-s` with "Function not implemented".
 
 ### Running Programs
 

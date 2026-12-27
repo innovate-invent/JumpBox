@@ -205,10 +205,13 @@ serial; t streams-output "$SR cat $PWD/big | cat > back; sum back" "$(sum big)"
 ends $A
 serial; t streams-exit-status "$SR exit 7; echo \$?" 7
 ends $A
-# One program at a time reads a stream.
+# One program at a time reads a stream, except on macOS, whose kernel has no locks
+# for named pipes (fifo_advlock() in XNU's bsd/miscfs/fifofs/fifo_vnops.c).
+if [ "$(uname)" != Darwin ]; then
 $T relay -s -r to-relay -w from-relay < <(sleep 3) >/dev/null 2>&1 & B=$!; sleep 0.5
 t streams-in-use "$T relay -s -r to-relay -w from-relay -o lock-wait=1 </dev/null 2>&1 | grep -c 'to-relay, from-relay: .*busy'" 1
 kill $B; wait $B 2>/dev/null
+fi
 t streams-missing "$T relay -s -r nowhere -w from-relay </dev/null 2>&1 | grep -c 'No such file'" 1
 kill $C1 $C2 $L; wait $C1 $C2 $L 2>/dev/null; rm -f tty-a tty-r to-relay from-relay back
 # A serial device among several channels, which appears after the agent starts.
@@ -220,6 +223,11 @@ ends $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
 line 0.001 0.001; serial -o mtu=128
 t serial-noisy-input "$R -o mtu=128 -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < small | cut -c1-64" "$(sum small)"
 ends $A; kill $L; wait $L 2>/dev/null
+# A line slower than the agent's side: at 60,000 bytes/s what the command left
+# takes longer to go than Dropbear waits before it exits.
+line 0 0 1 60000; serial
+t serial-slow-output "$R -t $PWD/tty-r 2>>relay.log' $USER@serial 'head -c 400000 $PWD/big' 2>/dev/null | cat > back; sum back" "$(head -c 400000 big > start; sum start)"
+ends $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r back start
 
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255
 echo "--- agent log"; tail -5 agent.log
