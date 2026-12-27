@@ -126,7 +126,7 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 
 - **Linux** needs write access to the device's file under `/dev/bus/usb`, which usually means root or a udev rule, and `/sys`. An interface that a kernel driver uses can't be taken.
 - **Windows** needs its own WinUSB driver on the interface. The device can ask for it with [Microsoft OS descriptors](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb), naming a `DeviceInterfaceGUIDs` value of its choice, so nothing has to be installed; the agent finds the GUID by itself.
-- **macOS,** in builds with `CHANNEL_USB_MACOS=1`, needs an Apple Silicon Mac and nothing installed. macOS offers the interfaces only of a device it has configured, which it does by itself unless the device, rather than its interface, has the vendor-specific class.
+- **macOS,** in builds with `CHANNEL_USB_MACOS=1`, needs an Apple Silicon Mac and nothing installed. Give the device itself class and subclass `00`, or `ef`, `02` and `01` if it groups interfaces, and only the interface class `ff`. macOS often [doesn't configure a device](https://developer.apple.com/library/archive/documentation/DeviceDrivers/Conceptual/USBBook/USBDeviceInterfaces/USBDevInterfaces.html) that is itself vendor-specific, and the agent then says "No such device".
 - Other systems, Intel Macs included, refuse with "Function not implemented".
 
 ### Relay on Byte Streams
