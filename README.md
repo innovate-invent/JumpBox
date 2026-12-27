@@ -29,6 +29,7 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 | `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
 | `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
 | `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands, and the link layer for `agent` and `relay`; `0` leaves them out, and those commands refuse to run |
+| `CHANNEL_USB` | `1` | `1` builds in the agent's USB bulk channel (`-u`) for Linux and Windows; `0` leaves it out, and `-u` is refused |
 | `AGENT_SEARCH_INTERVAL` | `2000` ms | How often an agent waiting on several channels looks for new ones and retries those that failed; 1 to 999999999 |
 | `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
 | `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
@@ -73,13 +74,14 @@ jumpbox.com agent                     # standard input and output
 jumpbox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b BAUD
 jumpbox.com agent -t COM3             # a serial line on Windows
 jumpbox.com agent -r in -w out        # a pair of files: read in, write out
+jumpbox.com agent -u 1209:0001        # a USB device's bulk endpoints, by vendor and product ID
 jumpbox.com agent -c support.example:2222 -t COM3   # whichever is answered first
 jumpbox.com agent -a                  # whatever the machine offers
 ```
 
 ### Several Channels
 
-`-l`, `-c`, `-t` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line or file pair. It sends nothing on a serial line before that. A channel that fails is tried again every 2 s (the build parameter `AGENT_SEARCH_INTERVAL`), so a device may be plugged in later. With only one channel, failing to open it ends the agent.
+`-l`, `-c`, `-t`, `-u` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line, file pair or USB device. It sends nothing on a serial line or USB device before that. A channel that fails is tried again every 2 s (the build parameter `AGENT_SEARCH_INTERVAL`), so a device may be plugged in later. With only one channel, failing to open it ends the agent.
 
 `-a` adds what the machine offers, now or later:
 
@@ -107,13 +109,23 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `interval` | 10 | KCP's update interval, ms |
 | `slots` | 64 | File pair: slots in each file |
 | `slot-size` | 4096 | File pair: bytes in each slot, a multiple of 512 and at least `mtu` plus 17. Use a multiple of the storage's sector size, which is 4096 on some drives. |
-| `poll` | 10 | File pair and Windows COM port: ms between reads |
+| `poll` | 10 | File pair, and COM port and USB device on Windows: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 | `lock-wait` | 5 | File pair: seconds to wait for another program that is writing the same file, such as the last session's, to finish; `0` doesn't wait |
 
 The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE`, `LINKLAYER_POLL`, `LINKLAYER_TIMEOUT` and `LINKLAYER_LOCK_WAIT`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
 
 Each file of a pair holds a header and a ring of slots, and is created at its full size if missing; an existing file large enough is used as it is, so it can be preallocated on storage both sides reach. Each side reads the other's file only once that side has seen its own, so files left by an earlier run are never taken for a new one. Each side also locks the file it writes until it ends (`fcntl()`, on a byte past the data), so a session that is finishing can't write over the next one's, and a second agent or `relay` on the same file stops with "Device or resource busy" once `lock-wait` has passed. An agent waiting on several channels tries the file again every 2 s instead. On storage that doesn't support locks there is no such protection. The files are read and written past the system's cache (`O_DIRECT`, `F_NOCACHE` on macOS), so the storage can be a volume that another device changes, such as a USB drive a device presents. For that, create both files at their full size, (`slots` + 1) × `slot-size` bytes, and fill them before the volume is attached: a system doesn't notice files or space that another device adds to a volume it has mounted. Where the system or filesystem can't leave its cache out, the agent and `relay` say so, flush every write and ask the system to drop its copy before each read. A system may ignore that, and network and FUSE filesystems may have caches of their own. Keep `timeout` well above 20 s on such a volume: Windows waits about that long before it retries a command a USB drive has lost.
+
+### USB Devices
+
+`-u VID:PID`, with a USB device's vendor and product IDs in hexadecimal, serves the session over the device's first vendor-specific interface (class `ff`) that has a bulk endpoint each way, on Linux and Windows. The interface may be one of several on the device. The endpoints carry the same framed bytes as a serial line, so whatever passes them on unchanged to a terminal or serial line there lets `relay -t` be the operator's side. The device may send transfers of any length: the agent reads one packet at a time, and ends its own transfers with a short or empty packet. `-o` sets the link layer as for serial lines.
+
+`-a` doesn't use USB devices this way. While the agent waits on one, no other program can open its interface; if another program or a driver has it, the agent says "Device or resource busy".
+
+- **Linux** needs write access to the device's file under `/dev/bus/usb`, which usually means root or a udev rule, and `/sys`. An interface that a kernel driver uses can't be taken.
+- **Windows** needs its own WinUSB driver on the interface. The device can ask for it with [Microsoft OS descriptors](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb), naming a `DeviceInterfaceGUIDs` value of its choice, so nothing has to be installed; the agent finds the GUID by itself.
+- Other systems refuse with "Function not implemented".
 
 ### Running Programs
 
@@ -158,6 +170,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - `tests/smoke.sh [APE]` runs the quick checks on Linux against any build.
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
+- `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. The script can play the same device for a Windows machine.
 - The Systems workflow runs the Linux checks on x86-64 and aarch64, and the Windows and macOS checks, on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints

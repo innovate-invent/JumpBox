@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Play a USB device with a bulk endpoint each way, for a QEMU machine.
+
+Usage: usb-device.py [--composite] [--id VID:PID] QEMU LINK
+
+QEMU is the address of QEMU's usb-redir character device, a Unix socket's
+path or HOST:PORT, for QEMU options such as
+    -chardev socket,id=usb,path=QEMU,server=on,wait=off
+    -device usb-redir,chardev=usb
+Connecting plugs the device in and ending this script unplugs it. What the
+machine writes to the device comes out of a pseudo-terminal linked as LINK,
+and what is written there is what the machine reads, so
+`jumpbox.com relay -t LINK` is the device's side of a session.
+
+The interface is vendor-specific, and Microsoft OS 2.0 descriptors make Windows
+give it its WinUSB driver. With --composite it is the second of two, after one
+that has no endpoints.
+
+The protocol is described at
+https://gitlab.freedesktop.org/spice/usbredir/-/blob/main/docs/usb-redirection-protocol.md
+"""
+import argparse
+import errno
+import os
+import select
+import socket
+import struct
+import time
+import tty
+
+PACKET = 512  # bytes, the bulk packet size at high speed
+EP_IN, EP_OUT = 0x81, 0x01
+VENDOR_CODE = 0x20  # the control request that Windows fetches its descriptors with
+INTERFACE_GUID = "{9d5c2f0e-6a43-4b1c-8f27-51f0a3f6b7c4}"  # made up for this script
+WINDOWS_8_1 = 0x06030000  # the first version with Microsoft OS 2.0 descriptors
+
+# usb-redir packet types, capabilities, statuses and values.
+HELLO, CONNECT, RESET, INTERFACE_INFO, EP_INFO = 0, 1, 3, 4, 5
+SET_CONFIGURATION, GET_CONFIGURATION, CONFIGURATION_STATUS = 6, 7, 8
+SET_ALT, GET_ALT, ALT_STATUS = 9, 10, 11
+CANCEL, CONTROL, BULK = 21, 100, 101
+CAP_DEVICE_VERSION, CAP_PACKET_SIZE, CAP_64BIT_IDS, CAP_32BIT_BULK = 1, 4, 5, 6
+CAPABILITIES = sum(1 << c for c in (CAP_DEVICE_VERSION, CAP_PACKET_SIZE,
+                                    CAP_64BIT_IDS, CAP_32BIT_BULK))
+SUCCESS, CANCELLED, STALL = 0, 1, 4
+SPEED_HIGH = 2
+TYPE_CONTROL, TYPE_BULK, TYPE_INVALID = 0, 2, 255
+BULK_HEADER = "<BBHIH"
+CONTROL_HEADER = "<BBBBHHH"
+
+
+def utf16(text):
+    return text.encode("utf-16-le")
+
+
+class Descriptors:
+    def __init__(self, vendor, product, composite):
+        self.bulk_interface = 1 if composite else 0
+        interfaces = self.bulk_interface + 1
+        self.device = struct.pack("<BBHBBBBHHHBBBB", 18, 1, 0x0210, 0, 0, 0, 64,
+                                  vendor, product, 0x0100, 1, 2, 3, 1)
+        body = b""
+        if composite:
+            body += struct.pack("<9B", 9, 4, 0, 0, 0, 0xff, 0, 0, 0)
+        body += struct.pack("<9B", 9, 4, self.bulk_interface, 0, 2, 0xff, 0, 0, 0)
+        for endpoint in EP_IN, EP_OUT:
+            body += struct.pack("<BBBBHB", 7, 5, endpoint, TYPE_BULK, PACKET, 0)
+        self.config = struct.pack("<BBHBBBBB", 9, 2, 9 + len(body), interfaces,
+                                  1, 0, 0x80, 50) + body
+        self.strings = [None, "JumpBox", "Test bulk device", "0001"]
+        self.windows = self.windows_set(composite)
+        platform = bytes.fromhex("df60ddd88945c74c9cd2659d9e648a9f")
+        capability = struct.pack("<BBBB16sIHBB", 28, 16, 5, 0, platform,
+                                 WINDOWS_8_1, len(self.windows), VENDOR_CODE, 0)
+        self.bos = struct.pack("<BBHB", 5, 15, 5 + len(capability), 1) + capability
+
+    def windows_set(self, composite):
+        """The Microsoft OS 2.0 descriptor set, asking for WinUSB."""
+        name = utf16("DeviceInterfaceGUIDs\0")
+        guids = utf16(INTERFACE_GUID + "\0\0")
+        body = struct.pack("<HH8s8s", 20, 3, b"WINUSB", b"")
+        body += struct.pack("<HHHH", 10 + len(name) + len(guids), 4, 7, len(name))
+        body += name + struct.pack("<H", len(guids)) + guids
+        if composite:
+            body = struct.pack("<HHBBH", 8, 2, self.bulk_interface, 0,
+                               8 + len(body)) + body
+            body = struct.pack("<HHBBH", 8, 1, 0, 0, 8 + len(body)) + body
+        return struct.pack("<HHIH", 10, 0, WINDOWS_8_1, 10 + len(body)) + body
+
+    def get(self, request_type, request, value, index):
+        """The reply to a control request that reads, or None to refuse it."""
+        kind, number = value >> 8, value & 0xff
+        if (request_type, request, index) == (0xc0, VENDOR_CODE, 7):
+            return self.windows
+        if (request_type, request) == (0x80, 0):  # GET_STATUS
+            return b"\0\0"
+        if (request_type, request) != (0x80, 6):  # GET_DESCRIPTOR
+            return None
+        if kind == 3 and number == 0:
+            return struct.pack("<BBH", 4, 3, 0x0409)
+        if kind == 3 and number < len(self.strings):
+            text = utf16(self.strings[number])
+            return struct.pack("<BB", 2 + len(text), 3) + text
+        return {1: self.device, 2: self.config, 15: self.bos}.get(kind)
+
+
+class Device:
+    def __init__(self, sock, terminal, descriptors, vendor, product):
+        self.sock, self.terminal, self.descriptors = sock, terminal, descriptors
+        self.buffer = b""
+        self.long_ids = False  # until QEMU has said it takes them
+        self.reads = []  # (id, stream, length) of transfers waiting for data
+        self.writes = []  # [id, stream, length, data left for the terminal]
+        self.send(HELLO, 0, struct.pack("<64sI", b"jumpbox test device", CAPABILITIES))
+        self.receive_hello()
+        self.describe(vendor, product)
+
+    def send(self, kind, ident, body):
+        form = "<IIQ" if self.long_ids else "<III"
+        self.sock.sendall(struct.pack(form, kind, len(body), ident) + body)
+
+    def packet(self):
+        """Take one whole packet from the buffer, or None."""
+        size = 16 if self.long_ids else 12
+        if len(self.buffer) < size:
+            return None
+        kind, length, ident = struct.unpack_from(
+            "<IIQ" if self.long_ids else "<III", self.buffer)
+        if len(self.buffer) < size + length:
+            return None
+        body = self.buffer[size:size + length]
+        self.buffer = self.buffer[size + length:]
+        return kind, ident, body
+
+    def receive(self):
+        data = self.sock.recv(65536)
+        if not data:
+            raise SystemExit("QEMU closed the connection")
+        self.buffer += data
+
+    def receive_hello(self):
+        while not (packet := self.packet()):
+            self.receive()
+        assert packet[0] == HELLO, packet
+        capabilities, = struct.unpack_from("<I", packet[2], 64)
+        assert capabilities & CAPABILITIES == CAPABILITIES, hex(capabilities)
+        self.long_ids = True
+
+    def describe(self, vendor, product):
+        interfaces = self.descriptors.bulk_interface + 1
+        pad = bytes(32)
+        self.send(INTERFACE_INFO, 0, struct.pack("<I32s32s32s32s", interfaces,
+                  bytes(range(interfaces)), b"\xff" * interfaces, pad, pad))
+        kinds, owners, sizes = [TYPE_INVALID] * 32, [0] * 32, [0] * 32
+        for endpoint, kind, size in ((0x00, TYPE_CONTROL, 64), (0x80, TYPE_CONTROL, 64),
+                                     (EP_OUT, TYPE_BULK, PACKET), (EP_IN, TYPE_BULK, PACKET)):
+            i = (endpoint & 15) + (16 if endpoint & 0x80 else 0)
+            kinds[i], sizes[i] = kind, size
+            if kind == TYPE_BULK:
+                owners[i] = self.descriptors.bulk_interface
+        self.send(EP_INFO, 0, bytes(kinds) + pad + bytes(owners)
+                  + struct.pack("<32H", *sizes))
+        self.send(CONNECT, 0, struct.pack("<BBBBHHH", SPEED_HIGH, 0, 0, 0,
+                                          vendor, product, 0x0100))
+
+    def reply_bulk(self, endpoint, ident, stream, status, length, data=b""):
+        self.send(BULK, ident, struct.pack(BULK_HEADER, endpoint, status,
+                  length & 0xffff, stream, length >> 16) + data)
+
+    def control(self, ident, body):
+        head = struct.calcsize(CONTROL_HEADER)
+        endpoint, request, request_type, _, value, index, length = struct.unpack(
+            CONTROL_HEADER, body[:head])
+        data, status = b"", SUCCESS
+        if request_type & 0x80:
+            data = self.descriptors.get(request_type, request, value, index)
+            if data is None:
+                data, status = b"", STALL
+            data = data[:length]
+            length = len(data)
+        self.send(CONTROL, ident, struct.pack(CONTROL_HEADER, endpoint, request,
+                  request_type, status, value, index, length) + data)
+
+    def cancel(self, ident):
+        for pending, endpoint in (self.reads, EP_IN), (self.writes, EP_OUT):
+            for transfer in pending:
+                if transfer[0] == ident:
+                    pending.remove(transfer)
+                    self.reply_bulk(endpoint, ident, transfer[1], CANCELLED, 0)
+                    return
+
+    def handle(self, kind, ident, body):
+        if kind == CONTROL:
+            self.control(ident, body)
+        elif kind == BULK:
+            head = struct.calcsize(BULK_HEADER)
+            endpoint, _, low, stream, high = struct.unpack(BULK_HEADER, body[:head])
+            length = high << 16 | low
+            if endpoint == EP_IN:
+                self.reads.append((ident, stream, length))
+            else:
+                self.writes.append([ident, stream, length, body[head:]])
+        elif kind == CANCEL:
+            self.cancel(ident)
+        elif kind == RESET:
+            self.reads.clear()
+            self.writes.clear()
+        elif kind == SET_CONFIGURATION:
+            self.send(CONFIGURATION_STATUS, ident, bytes([SUCCESS, body[0]]))
+        elif kind == GET_CONFIGURATION:
+            self.send(CONFIGURATION_STATUS, ident, bytes([SUCCESS, 1]))
+        elif kind in (SET_ALT, GET_ALT):
+            self.send(ALT_STATUS, ident, bytes([SUCCESS, body[0], 0]))
+
+    def write_terminal(self):
+        # A transfer is answered only once the terminal has taken it all, as a
+        # device refuses data it has no room for.
+        while self.writes:
+            ident, stream, length, data = self.writes[0]
+            try:
+                self.writes[0][3] = data = data[os.write(self.terminal, data):] if data else data
+            except BlockingIOError:
+                return
+            if data:
+                return
+            self.writes.pop(0)
+            self.reply_bulk(EP_OUT, ident, stream, SUCCESS, length)
+
+    def read_terminal(self):
+        ident, stream, length = self.reads[0]
+        try:
+            data = os.read(self.terminal, length)
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.EIO):
+                return
+            raise
+        self.reads.pop(0)
+        self.reply_bulk(EP_IN, ident, stream, SUCCESS, len(data), data)
+
+    def run(self):
+        while True:
+            while packet := self.packet():
+                self.handle(*packet)
+            readable = [self.sock] + ([self.terminal] if self.reads else [])
+            writable = [self.terminal] if self.writes else []
+            readable, writable, _ = select.select(readable, writable, [])
+            if writable:
+                self.write_terminal()
+            if self.terminal in readable:
+                self.read_terminal()
+            if self.sock in readable:
+                self.receive()
+
+
+def connect(address):
+    host, colon, port = address.rpartition(":")
+    for _ in range(300):  # 30 s for QEMU to start
+        try:
+            if colon:
+                sock = socket.create_connection((host, int(port)))
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            else:
+                sock = socket.socket(socket.AF_UNIX)
+                sock.connect(address)
+            return sock
+        except (FileNotFoundError, ConnectionRefusedError):
+            time.sleep(0.1)
+    raise SystemExit(f"{address}: no QEMU there")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--composite", action="store_true")
+    # pid.codes' product for tests: https://pid.codes/1209/0001/
+    parser.add_argument("--id", default="1209:0001")
+    parser.add_argument("qemu")
+    parser.add_argument("link")
+    args = parser.parse_args()
+    vendor, product = (int(part, 16) for part in args.id.split(":"))
+    master, slave = os.openpty()  # the terminal end stays open between users
+    tty.setraw(master)
+    tty.setraw(slave)
+    os.set_blocking(master, False)
+    if os.path.lexists(args.link):
+        os.unlink(args.link)
+    os.symlink(os.ttyname(slave), args.link)
+    device = Device(connect(args.qemu), master,
+                    Descriptors(vendor, product, args.composite), vendor, product)
+    print("ready", flush=True)
+    device.run()
+
+
+main()

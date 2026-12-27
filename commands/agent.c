@@ -4,7 +4,7 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0al*c*k:s:t*b#r*w*o*K#<0", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0al*c*k:s:t*b#r*w*o*K#<0u*", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
@@ -12,7 +12,7 @@ config AGENT
   # Serial lines and file pairs open through relay.c.
   depends on RELAY
   help
-    usage: agent [-a] [-l [ADDR:]PORT]... [-c HOST:PORT]... [-t TTY]... [-b BAUD] [-r FILE -w FILE]... [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
+    usage: agent [-a] [-l [ADDR:]PORT]... [-c HOST:PORT]... [-t TTY]... [-b BAUD] [-r FILE -w FILE]... [-u VID:PID]... [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
 
     Serve one SSH session, then exit. The session runs as the user who
     started the agent, whatever login name the client gives, and only
@@ -34,12 +34,15 @@ config AGENT
     -b	Speed of serial devices, bit/s (default 115200)
     -r	With -w, serve over a pair of files: read FILE, written by the
     	other side, and write -w FILE, created if missing
+    -u	Serve over the USB device with these vendor and product IDs, in
+    	hexadecimal: its first vendor-specific interface with a bulk endpoint
+    	each way. Only in builds with CHANNEL_USB=1
 
-    Serial and file pairs carry the session with a link layer, tuned with
+    Serial, file pairs and USB carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), timeout (s, 60: end the session when the other side has not
-    answered for that long; 0 is never), poll (ms, 10: how often file pairs
-    and Windows COM ports are read), and for file pairs slots (64),
+    answered for that long; 0 is never), poll (ms, 10: how often file pairs,
+    and COM ports and USB on Windows, are read), and for file pairs slots (64),
     slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how long to
     wait for another program using the file to finish). Both sides must use the
     same slots and slot-size.
@@ -77,6 +80,7 @@ config AGENT
 #endif
 
 GLOBALS(
+  struct arg_list *u;
   long K;
   struct arg_list *o, *w, *r;
   long b;
@@ -196,9 +200,10 @@ int relay_channel_open(struct channel *ch, struct linklayer_options *o,
 // A channel the operator may answer on.
 struct candidate {
   struct candidate *next;
-  enum {CANDIDATE_LISTEN, CANDIDATE_CONNECT, CANDIDATE_SERIAL, CANDIDATE_FILES} kind;
-  // As given or found: [ADDR:]PORT, HOST:PORT, a serial device, or the file
-  // of a pair that this side reads, with the one it writes.
+  enum {CANDIDATE_LISTEN, CANDIDATE_CONNECT, CANDIDATE_SERIAL, CANDIDATE_FILES,
+    CANDIDATE_USB} kind;
+  // As given or found: [ADDR:]PORT, HOST:PORT, a serial device, the file of
+  // a pair that this side reads, with the one it writes, or VID:PID.
   char *name, *write_file;
   // Found by -a, not named: it must exist already to be opened.
   int found;
@@ -310,7 +315,7 @@ static int candidate_connect(struct candidate *c)
 
 static int candidate_open(struct candidate *c, struct linklayer_options *o)
 {
-  int serial = c->kind == CANDIDATE_SERIAL;
+  int serial = c->kind == CANDIDATE_SERIAL, rc;
 
   if (c->kind == CANDIDATE_LISTEN) {
     candidate_listen(c);
@@ -321,8 +326,12 @@ static int candidate_open(struct candidate *c, struct linklayer_options *o)
   // create the file.
   if (c->found && !serial && (access(c->name, F_OK) || access(c->write_file, F_OK)))
     return -1;
-  if (relay_channel_open(&c->ch, o, serial ? c->name : 0, TT.b, c->name, c->write_file))
-    return -1;
+#if CHANNEL_USB
+  if (c->kind == CANDIDATE_USB) rc = channel_usb_open(&c->ch, c->name, o->poll);
+  else
+#endif // CHANNEL_USB
+  rc = relay_channel_open(&c->ch, o, serial ? c->name : 0, TT.b, c->name, c->write_file);
+  if (rc) return -1;
   if (!(c->link = linklayer_open(&c->ch, o))) {
     int saved = errno;
 
@@ -425,7 +434,8 @@ static struct candidate *candidate_wait(struct linklayer_options *o)
     // One entry each, ignored by poll() where the descriptor is -1.
     for (n = 0, c = candidates; c; c = c->next, n++) {
       pfd[n].fd = c->link ? c->ch.fd : c->fd;
-      pfd[n].events = c->kind == CANDIDATE_CONNECT ? POLLOUT : POLLIN;
+      pfd[n].events = c->link ? c->ch.events
+        : c->kind == CANDIDATE_CONNECT ? POLLOUT : POLLIN;
       pfd[n].revents = 0;
       if (c->link && c->ch.fd < 0) timeout = minof(timeout, c->ch.poll_interval);
     }
@@ -453,8 +463,8 @@ static struct candidate *candidate_wait(struct linklayer_options *o)
   }
 }
 
-// Serve the session over a serial line or file pair, through the link layer
-// and a socket pair to Dropbear. Doesn't return.
+// Serve the session over a channel that needs the link layer, through
+// it and a socket pair to Dropbear. Doesn't return.
 static void serve_link(struct candidate *c)
 {
   int sv[2], rc;
@@ -506,7 +516,18 @@ void agent_main(void)
   for (r = TT.r, w = TT.w; r && w; r = r->next, w = w->next)
     candidate_add(CANDIDATE_FILES, r->arg, w->arg, 0);
   if (r || w) error_exit("-r and -w go together");
-  if (TT.o && !FLAG(a) && !TT.t && !TT.r) error_exit("-o needs -a, -t, or -r and -w");
+  for (r = TT.u; r; r = r->next) {
+#if CHANNEL_USB
+    int vendor, product;
+
+    if (channel_usb_id(r->arg, &vendor, &product)) error_exit("-u needs VID:PID");
+    candidate_add(CANDIDATE_USB, r->arg, 0, 0);
+#else // !CHANNEL_USB
+    error_exit("built without the USB channel (CHANNEL_USB=0)");
+#endif // CHANNEL_USB
+  }
+  if (TT.o && !FLAG(a) && !TT.t && !TT.r && !TT.u)
+    error_exit("-o needs -a, -t, -u, or -r and -w");
   if (candidates || FLAG(a)) {
     struct candidate *c = candidate_wait(&o);
 

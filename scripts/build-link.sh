@@ -10,7 +10,10 @@ BIN=/opt/cosmocc/bin
 WORK=/tmp/link-build
 rm -rf "$WORK"; mkdir -p "$WORK" "$OUT/.aarch64"
 cd "$WORK"
-SRCS="$(ls /src/link/*.c) /kcp/ikcp.c /cobs/cobs.c"
+SRCS="$(ls /src/link/*.c)"
+# A channel left out of the build has none of its code compiled.
+[ "$CHANNEL_USB" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/usb[^/]*$')
+SRCS="$SRCS /kcp/ikcp.c /cobs/cobs.c"
 for f in $SRCS; do
   cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/link -I/kcp -I/cobs \
     -c "$f" -o "$(basename "${f%.c}").o"

@@ -233,20 +233,24 @@ static int read_channel(struct link *l)
     return n < 0 ? -1 : 0;
   }
 
-  if ((n = l->ch->ops->read(l->ch, buf, sizeof(buf))) < 0) return -1;
-  for (i = 0; i < n; i++) {
-    if (buf[i]) {
-      // A frame too long for any packet is noise: skip to the next zero.
-      if (l->rx_len < l->frame_size) l->rx[l->rx_len++] = buf[i];
-      else l->rx_overflow = 1;
-      continue;
+  do {
+    if ((n = l->ch->ops->read(l->ch, buf, sizeof(buf))) < 0) return -1;
+    for (i = 0; i < n; i++) {
+      if (buf[i]) {
+        // A frame too long for any packet is noise: skip to the next zero.
+        if (l->rx_len < l->frame_size) l->rx[l->rx_len++] = buf[i];
+        else l->rx_overflow = 1;
+        continue;
+      }
+      if (l->rx_len && !l->rx_overflow) {
+        r = cobs_decode(l->packet, l->packet_size, l->rx, l->rx_len);
+        if (r.status == COBS_DECODE_OK) receive_packet(l, l->packet, r.out_len);
+      }
+      l->rx_len = l->rx_overflow = 0;
     }
-    if (l->rx_len && !l->rx_overflow) {
-      r = cobs_decode(l->packet, l->packet_size, l->rx, l->rx_len);
-      if (r.status == COBS_DECODE_OK) receive_packet(l, l->packet, r.out_len);
-    }
-    l->rx_len = l->rx_overflow = 0;
-  }
+    // A descriptor polls ready again at once if there is more. Without one,
+    // the next read would be a poll interval away.
+  } while (n && l->ch->fd < 0);
 
   return 0;
 }
@@ -356,7 +360,7 @@ static int link_relay(struct link *l, uint32_t conv, int in, int out)
     }
     if (l->out_off < l->out_len) pfd[n++] = (struct pollfd){.fd = out, .events = POLLOUT};
     if (l->ch->fd >= 0)
-      pfd[n++] = (struct pollfd){.fd = l->ch->fd, .events = POLLIN | (l->tx_len ? POLLOUT : 0)};
+      pfd[n++] = (struct pollfd){.fd = l->ch->fd, .events = l->ch->events | (l->tx_len ? POLLOUT : 0)};
     timeout = -1;
     if (l->kcp) {
       wake = ikcp_check(l->kcp, t);

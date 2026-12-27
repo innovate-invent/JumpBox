@@ -32,9 +32,12 @@ struct channel_ops {
 
 struct channel {
   const struct channel_ops *ops;
-  // A descriptor that polls readable when data is waiting, or -1 when the
+  // A descriptor that polls ready when data is waiting, or -1 when the
   // channel must be read every poll_interval instead.
   int fd;
+  // The poll() event that says data is waiting: POLLIN, except on a
+  // descriptor that says it another way.
+  int events;
   int poll_interval; /* ms */
   // Set when read and write carry whole messages, of at most message_size
   // bytes, rather than a byte stream.
@@ -51,6 +54,17 @@ struct channel {
 // /dev/cu.usbmodem1 or COM3, say. A Windows COM port is read every poll ms.
 // Returns 0, or -1 with errno set.
 int channel_serial_open(struct channel *ch, const char *path, int baud, int poll);
+
+// Read VID:PID, a USB device's vendor and product IDs in hexadecimal. Returns
+// 0, or -1 with errno EINVAL.
+int channel_usb_id(const char *id, int *vendor, int *product);
+
+// Open the first vendor-specific interface with a bulk endpoint each way on
+// the USB device id, VID:PID. Returns 0, or -1 with errno set: ENODEV when
+// there is none, EBUSY when a driver or another program has it. On Windows it
+// is read every poll ms. Neither this nor channel_usb_id() is there in a build
+// with CHANNEL_USB=0.
+int channel_usb_open(struct channel *ch, const char *id, int poll);
 
 // Open a file pair: read_path is written by the other side, and write_path,
 // created when missing, by this one. Each holds a header and a ring of slots

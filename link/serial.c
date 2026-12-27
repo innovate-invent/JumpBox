@@ -10,6 +10,7 @@
 #include <cosmo.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -239,6 +240,7 @@ int channel_serial_open(struct channel *ch, const char *path, int baud, int poll
   *ch = (struct channel){
     .ops = &serial_ops,
     .fd = fd,
+    .events = POLLIN,
   };
 
   return 0;
