@@ -13,6 +13,10 @@ int process_list_xnu(int (*callback)(struct process_info *info, void *arg),
   void *arg);
 int process_cwd_xnu(pid_t pid, char *buf, size_t size);
 
+int process_list_freebsd(
+  int (*callback)(struct process_info *info, void *arg), void *arg);
+int process_cwd_freebsd(pid_t pid, char *buf, size_t size);
+
 // What the systems with sysctl() share (sysctl.c).
 
 // Read the whole value of a sysctl() name with count parts, which may grow

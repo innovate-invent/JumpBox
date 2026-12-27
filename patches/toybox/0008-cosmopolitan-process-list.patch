@@ -13,10 +13,10 @@ ps -u and its relatives ask process_uid_byname() about a name the user
 database doesn't list.
 
 diff --git a/lib/lib.c b/lib/lib.c
-index 1bfed02..ae46a38 100644
+index 1bfed02..66f1328 100644
 --- a/lib/lib.c
 +++ b/lib/lib.c
-@@ -1114,13 +1114,57 @@ error:
+@@ -1114,12 +1114,59 @@ error:
  }
  
  // Execute a callback for each PID that matches a process name from a list.
@@ -62,19 +62,20 @@ index 1bfed02..ae46a38 100644
    DIR *dp;
    struct dirent *entry;
  
--  if (!(dp = opendir("/proc"))) perror_exit("no /proc");
-+  if (!(dp = opendir("/proc"))) {
 +#ifdef __COSMOPOLITAN__
-+    // Systems without /proc list processes through JumpBox's process/.
++  // Systems without /proc list processes through JumpBox's process/. FreeBSD
++  // has the directory, with nothing in it.
++  if (access("/proc/self/stat", R_OK)) {
 +    struct names_to_pid_args a = {.names = names, .callback = callback};
 +
-+    if (!process_list(names_to_pid_process, &a)) return;
-+#endif
-+    perror_exit("no /proc");
++    if (process_list(names_to_pid_process, &a)) perror_exit("process list");
++
++    return;
 +  }
++#endif
+   if (!(dp = opendir("/proc"))) perror_exit("no /proc");
  
    while ((entry = readdir(dp))) {
-     unsigned u = atoi(entry->d_name);
 diff --git a/toys/other/pwdx.c b/toys/other/pwdx.c
 index 9875af9..fbbb714 100644
 --- a/toys/other/pwdx.c

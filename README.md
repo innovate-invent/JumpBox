@@ -207,6 +207,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.
 - `tests/smoke.sh [APE]` runs the quick checks on Linux against any build.
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
+- `tests/freebsd.sh APE`, on a FreeBSD machine, compares the mounts and processes JumpBox lists with the system's own tools. Copy `process/` and `tests/` there too for the comparison with FreeBSD's headers.
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
 - `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. With `--hid` first, the device is a HID one, which also loses reports. The script can play the same devices for a Windows machine.
 - `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine; `--hid` uses the kernel's HID gadget instead.
@@ -215,13 +216,13 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 
 ## Constraints
 
-- Only x86-64 and aarch64. Tested on Linux; a few commands on macOS 15 (Apple Silicon).
+- Only x86-64 and aarch64. Tested on Linux; a few commands on macOS 15 (Apple Silicon) and FreeBSD 15.2 (x86-64).
 - Linux needs a shell to start the file; see [Starting on Linux](#starting-on-linux). On Apple Silicon the file extracts a prebuilt, ad-hoc signed loader with `dd`, `gzip`, `mkdir`, `chmod` and `mv`; it has been tested on a hosted macOS 15 runner, with System Integrity Protection disabled.
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
 - `df` and `mount` list mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported. Mounting and unmounting (`mount DEVICE DIR`, `umount`) work only on Linux and are refused elsewhere; `UUID=` and `LABEL=` devices and image files need the machine's own `blkid` and `losetup`.
 - `cp --preserve=xattr`, `mv` and `tar --selinux` keep extended attributes on Linux and macOS only.
-- `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux, macOS and Windows; elsewhere they refuse. On macOS only root sees other users' command lines, sizes, CPU times and working directories (`pwdx`), and users other than the current one and the system's own accounts show as numbers. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, and `pwdx` refuses. Windows gives `id` no groups but the current user's own. `top` is Linux-only.
+- `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux, macOS, Windows and FreeBSD; elsewhere they refuse. On macOS only root sees other users' command lines, sizes, CPU times and working directories (`pwdx`), and users other than the current one and the system's own accounts show as numbers. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, and `pwdx` refuses. Windows gives `id` no groups but the current user's own. `top` is Linux-only.
 
 ## Licence
 
