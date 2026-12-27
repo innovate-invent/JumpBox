@@ -74,6 +74,12 @@ t date-epoch "$T date -u -D %s -d 1234567890 +%F" 2009-02-13
 # Matching goes on after a NUL, which tar --transform's names rely on.
 t sed-nul "printf 'one\0two' | $T sed s/t/x/ | od -An -c | tr -d ' \n'" 'one\0xwo'
 t tar-xform "mkdir -p x1/x2 && $T tar c --xform 's#^.+/##x' x1/x2 | $T tar t" x2/
+# Standard input can be followed: a pipe to its end, a file as it grows.
+t tail-pipe "printf 'a\nb\n' | timeout 5 $T tail -f -n1; echo \$?" "b
+0"
+echo one > grows; (sleep .5; echo two >> grows) &
+t tail-stdin "timeout 2 $T tail -f < grows" "one
+two"
 # run: a command line with the system's interpreter, or a program directly.
 t run-c "$T run -c 'echo \"a  b\"; exit 3'; echo \$?" "a  b
 3"
