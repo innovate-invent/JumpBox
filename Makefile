@@ -34,6 +34,14 @@ CHANNEL_USB ?= 1
 ifeq ($(filter 0 1,$(CHANNEL_USB)),)
 $(error CHANNEL_USB must be 0 or 1)
 endif
+# 1 also builds it in for Apple Silicon Macs, where it has never met a device.
+CHANNEL_USB_MACOS ?= 0
+ifeq ($(filter 0 1,$(CHANNEL_USB_MACOS)),)
+$(error CHANNEL_USB_MACOS must be 0 or 1)
+endif
+ifeq ($(CHANNEL_USB)$(CHANNEL_USB_MACOS),01)
+$(error CHANNEL_USB_MACOS=1 needs CHANNEL_USB=1)
+endif
 # How often, in ms, an agent waiting on several channels looks for new ones and
 # retries those that failed; commands/agent.c has the default.
 AGENT_SEARCH_INTERVAL ?=
@@ -60,7 +68,7 @@ ifneq ($(words $(wildcard $(COBS_DIR)/cobs.c $(COBS_DIR)/cobs.h)),2)
 $(error COBS_DIR=$(COBS_DIR) has no cobs.c and cobs.h: run git submodule update --init cobs-c)
 endif
 endif
-RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -e CHANNEL_USB=$(CHANNEL_USB) $(if $(AGENT_SEARCH_INTERVAL),-e AGENT_SEARCH_INTERVAL=$(AGENT_SEARCH_INTERVAL)) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
+RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -e CHANNEL_USB=$(CHANNEL_USB) -e CHANNEL_USB_MACOS=$(CHANNEL_USB_MACOS) $(if $(AGENT_SEARCH_INTERVAL),-e AGENT_SEARCH_INTERVAL=$(AGENT_SEARCH_INTERVAL)) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
   -v $(abspath $(TOYBOX_DIR)):/toybox:ro \
   $(if $(filter 1,$(DROPBEAR)),-v $(abspath $(DROPBEAR_DIR)):/dropbear:ro -v $(abspath $(KCP_DIR)):/kcp:ro -v $(abspath $(COBS_DIR)):/cobs:ro)
 
@@ -95,6 +103,7 @@ test: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/smoke.sh
 	CONTAINER_ENGINE=$(PODMAN) bash tests/start.sh $(OUT)/jumpbox.com localhost/jumpbox-test
 	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh)
+	$(if $(filter 1,$(CHANNEL_USB)),$(RUN) localhost/jumpbox-test bash /src/tests/usb-macos.sh)
 
 suites: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/suite.sh

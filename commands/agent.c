@@ -36,16 +36,17 @@ config AGENT
     	other side, and write -w FILE, created if missing
     -u	Serve over the USB device with these vendor and product IDs, in
     	hexadecimal: its first vendor-specific interface with a bulk endpoint
-    	each way. Only in builds with CHANNEL_USB=1
+    	each way. Only in builds with CHANNEL_USB=1, and on Apple Silicon
+    	Macs with CHANNEL_USB_MACOS=1
 
     Serial, file pairs and USB carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), timeout (s, 60: end the session when the other side has not
     answered for that long; 0 is never), poll (ms, 10: how often file pairs,
-    and COM ports and USB on Windows, are read), and for file pairs slots (64),
-    slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how long to
-    wait for another program using the file to finish). Both sides must use the
-    same slots and slot-size.
+    COM ports, and USB on Windows and macOS, are read), and for file pairs slots
+    (64), slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how
+    long to wait for another program using the file to finish). Both sides must
+    use the same slots and slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,

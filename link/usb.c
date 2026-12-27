@@ -138,6 +138,9 @@ int channel_usb_open(struct channel *ch, const char *id, int poll)
 #ifdef __x86_64__
   else if (IsWindows()) u->backend = &usb_backend_windows;
 #endif // __x86_64__: Cosmopolitan runs on Windows only on x86-64
+#if CHANNEL_USB_MACOS && defined(__aarch64__)
+  else if (IsXnuSilicon()) u->backend = &usb_backend_macos;
+#endif // CHANNEL_USB_MACOS, on Apple Silicon only
   else {
     free(u);
     errno = ENOSYS;

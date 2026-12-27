@@ -66,6 +66,7 @@ struct usb_backend {
   int (*close)(struct usb *u);
 };
 
-extern const struct usb_backend usb_backend_linux, usb_backend_windows;
+extern const struct usb_backend usb_backend_linux, usb_backend_windows,
+  usb_backend_macos;
 
 #endif

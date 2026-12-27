@@ -62,7 +62,9 @@ jobs:
           fi
           git -C cosmopolitan log -1 --format='%H %s'
           make cosmocc > cosmocc.log 2>&1 || { tail -30 cosmocc.log | cut -c1-300; exit 1; }
-      - run: make portable feasibility COSMOCC_SOURCE=${{ matrix.commit != '' && 'submodule' || 'release' }} > build.log 2>&1 || { tail -30 build.log | cut -c1-300; exit 1; }
+      # The macOS USB channel is off by default, as it has never met a device;
+      # here it is on, so that loading IOKit and looking for one are checked.
+      - run: make portable feasibility CHANNEL_USB_MACOS=1 COSMOCC_SOURCE=${{ matrix.commit != '' && 'submodule' || 'release' }} > build.log 2>&1 || { tail -30 build.log | cut -c1-300; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: portable-${{ matrix.name }}
