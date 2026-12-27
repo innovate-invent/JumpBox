@@ -2,38 +2,26 @@
  *
  * Copyright 2026 The JumpBox authors
  *
- * Linked with link/usb.c and link/usb-macos.c, and run on arm64 Linux, where
- * the linker makes the macOS backend take the Linux one's place. It supplies
- * cosmo_dlopen(), cosmo_dlsym() and the few functions behind them, with a
- * device that sends back what is written to it. It stops at a broken rule of
- * the real ones that would go unnoticed here: signals not blocked, a callback
- * that needs register x28, or an object released too often or never.
+ * Linked with iokit-fake.c, link/usb.c, link/iokit.c and link/usb-macos.c, and
+ * run on arm64 Linux, where the linker makes the macOS backend take the Linux
+ * one's place. The device sends back what is written to it.
  *
  * It shows that the channel keeps to what this file says of IOKit, not that
  * this file is right about IOKit.
  */
 #include <cosmo.h>
-#include <errno.h>
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "channel.h"
+#include "iokit-fake.h"
 #include "usb-macos.h"
 
-#define CHECK(x) do { if (!(x)) { \
-  printf("FAIL line %d: %s (errno %d)\n", __LINE__, #x, errno); exit(1); } } while (0)
-
-#define VENDOR 0x1209
-#define PRODUCT 0x0001
 #define QUEUE 64
-#define ABORTED ((int32_t)0xe00002eb) /* kIOReturnAborted */
-#define EXCLUSIVE ((int32_t)0xe00002c5) /* kIOReturnExclusiveAccess */
 
 // What the tests set, and the state of the device.
 static int packet = 512, reported = 512, busy, unplugged, vendor_class = 0xff;
-static int objects, opened, on_loop, short_ends, long_writes, next_service;
+static int opened, on_loop, short_ends, long_writes;
 struct request {
   unsigned char *buf;
   uint32_t len;
@@ -51,14 +39,6 @@ static int done_first, done_count;
 // Bytes that the device is still to send back.
 static unsigned char echo[1 << 20];
 static size_t echo_len;
-
-static void entered(void)
-{
-  sigset_t now;
-
-  sigprocmask(SIG_BLOCK, 0, &now);
-  CHECK(sigismember(&now, SIGTERM) && sigismember(&now, SIGCHLD));
-}
 
 static void finish(struct request r, int32_t result, uint32_t carried)
 {
@@ -85,20 +65,6 @@ static void send_back(void)
     reads.count--;
     finish(r, 0, n);
   }
-}
-
-// Call a callback as Apple's code may, with something else in x28.
-static void call(macos_callback callback, void *context, int32_t result, void *carried)
-{
-  register void *x0 asm("x0") = context;
-  register long x1 asm("x1") = result;
-  register void *x2 asm("x2") = carried;
-  register macos_callback x9 asm("x9") = callback;
-
-  asm volatile("mov x19,x28\n\tmov x28,#8\n\tblr x9\n\tmov x28,x19"
-    : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x9) :
-    : "x3", "x4", "x5", "x6", "x7", "x8", "x10", "x11", "x12", "x13", "x14",
-      "x15", "x16", "x17", "x19", "x30", "cc", "memory");
 }
 
 static int32_t query(void *self, struct macos_uuid id, void **object);
@@ -184,68 +150,35 @@ static int32_t query(void *self, struct macos_uuid id, void **out)
   return 0;
 }
 
-static void cf_release(const void *o) { entered(); CHECK(o); objects--; CHECK(objects >= 0); }
-static void *string_create(void *a, const char *s, uint32_t encoding)
-{
-  entered(); CHECK(encoding == 0x600); objects++; return (void *)s;
-}
-static uint8_t number_get(void *number, long type, void *value)
-{
-  entered(); CHECK(type == 3); *(int32_t *)value = *(int32_t *)number; return 1;
-}
 static void *uuid_create(void *a, struct macos_uuid bytes) { entered(); objects++; return "uuid"; }
-static void *loop_current(void) { entered(); return "loop"; }
 static void loop_add(void *loop, void *source, void *mode)
 {
   entered(); CHECK(!strcmp(loop, "loop") && !strcmp(source, "source") && !strcmp(mode, "mode"));
   on_loop++;
 }
 static void loop_remove(void *loop, void *source, void *mode) { entered(); CHECK(on_loop); on_loop--; }
-static int32_t loop_run(void *mode, double seconds, uint32_t one)
+int32_t fake_loop_run(void)
 {
-  entered(); CHECK(!strcmp(mode, "mode") && seconds >= 0 && seconds < 1 && one == 1);
   if (!on_loop) return 1; // finished: nothing on it
   if (unplugged) abort_pipe(0, 2);
   if (!done_count) return 3;
   int i = done_first;
   done_first = (done_first + 1) % (2 * QUEUE);
   done_count--;
-  call(done[i].r.callback, done[i].r.context, done[i].result, (void *)(uintptr_t)done[i].carried);
+  fake_call(done[i].r.callback,
+    (long[7]){(long)done[i].r.context, done[i].result, done[i].carried});
   return 4;
 }
-static void *default_mode = "mode";
 
-static void *service_matching(const char *name)
+const char fake_class[] = "IOUSBHostInterface";
+// Another device's interface, then two of this one.
+void *fake_property(uint32_t service, const char *key)
 {
-  entered(); CHECK(!strcmp(name, "IOUSBHostInterface")); objects++; return "matching";
-}
-static int32_t get_matching(uint32_t port, void *matching, uint32_t *iterator)
-{
-  entered(); CHECK(!port && matching);
-  // One object fewer, as this releases matching, and one more, the iterator.
-  *iterator = 100;
-  next_service = 1;
-  return 0;
-}
-// Three interfaces: another device's, then two of this one.
-static uint32_t iterator_next(uint32_t iterator)
-{
-  entered(); CHECK(iterator == 100);
-  if (next_service > 3) return 0;
-  objects++;
-  return next_service++;
-}
-static int32_t object_release(uint32_t o) { entered(); objects--; CHECK(objects >= 0); return 0; }
-static void *search_property(uint32_t service, const char *plane, void *key,
-  void *a, uint32_t options)
-{
-  static int32_t vendor, product;
+  static int32_t vendor, product = PRODUCT;
 
-  entered(); CHECK(!strcmp(plane, "IOService") && options == 3);
-  objects++;
   vendor = service == 1 ? 0x05ac : VENDOR;
-  product = PRODUCT;
-  return !strcmp(key, "idVendor") ? &vendor : &product;
+  if (!strcmp(key, "idVendor")) return &vendor;
+  return strcmp(key, "idProduct") ? 0 : &product;
 }
 static int32_t create_plugin(uint32_t service, void *type, void *interface,
   struct macos_plugin ***plugin, int32_t *score)
@@ -257,32 +190,12 @@ static int32_t create_plugin(uint32_t service, void *type, void *interface,
 }
 static int32_t destroy_plugin(struct macos_plugin **plugin) { return release(plugin); }
 
-void *cosmo_dlopen(const char *path, int mode)
-{
-  return strstr(path, "/IOKit") || strstr(path, "/CoreFoundation") ? "library" : 0;
-}
-char *cosmo_dlerror(void) { return ""; }
-int cosmo_dlclose(void *handle) { return 0; }
-void *cosmo_dlsym(void *handle, const char *name)
-{
-  static const struct { const char *name; void *f; } symbols[] = {
-    {"CFRelease", cf_release}, {"CFStringCreateWithCString", string_create},
-    {"CFNumberGetValue", number_get}, {"CFUUIDCreateFromUUIDBytes", uuid_create},
-    {"CFRunLoopGetCurrent", loop_current}, {"CFRunLoopAddSource", loop_add},
-    {"CFRunLoopRemoveSource", loop_remove}, {"CFRunLoopRunInMode", loop_run},
-    {"kCFRunLoopDefaultMode", &default_mode}, {"IOServiceMatching", service_matching},
-    {"IOServiceGetMatchingServices", get_matching}, {"IOIteratorNext", iterator_next},
-    {"IOObjectRelease", object_release},
-    {"IORegistryEntrySearchCFProperty", search_property},
-    {"IOCreatePlugInInterfaceForService", create_plugin},
-    {"IODestroyPlugInInterface", destroy_plugin},
-  };
-  int i;
-
-  for (i = 0; i < sizeof(symbols) / sizeof(*symbols); i++)
-    if (!strcmp(symbols[i].name, name)) return symbols[i].f;
-  return 0;
-}
+const struct fake_symbol fake_symbols[] = {
+  {"CFUUIDCreateFromUUIDBytes", uuid_create}, {"CFRunLoopAddSource", loop_add},
+  {"CFRunLoopRemoveSource", loop_remove},
+  {"IOCreatePlugInInterfaceForService", create_plugin},
+  {"IODestroyPlugInInterface", destroy_plugin}, {0},
+};
 
 // Nothing is left open or unreleased.
 static void released(void)

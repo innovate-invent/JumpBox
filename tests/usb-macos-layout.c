@@ -1,4 +1,4 @@
-/* usb-macos-layout.c - Compare link/usb-macos.h with Apple's headers
+/* usb-macos-layout.c - Compare link/usb-macos.h and iokit.h with Apple's headers
  *
  * Copyright 2026 The JumpBox authors
  *
@@ -12,6 +12,7 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/usb/IOUSBLib.h>
 
+#include "iokit.h"
 #include "usb-macos.h"
 
 #define SAME(expression, why) _Static_assert(expression, why)
@@ -38,12 +39,12 @@ SAME(sizeof(io_object_t) == 4 && sizeof(IOReturn) == 4, "io_object_t, IOReturn")
 SAME(sizeof(CFNumberType) == sizeof(long), "CFNumberType");
 SAME(sizeof(CFRunLoopRunResult) == 4, "CFRunLoopRunResult");
 
-// The values that link/usb-macos.c has.
+// The values that link/iokit.c and iokit.h have.
 SAME(MACOS_NOT_PRIVILEGED == kIOReturnNotPrivileged, "kIOReturnNotPrivileged");
 SAME(MACOS_EXCLUSIVE_ACCESS == kIOReturnExclusiveAccess, "kIOReturnExclusiveAccess");
 SAME(MACOS_NOT_PERMITTED == kIOReturnNotPermitted, "kIOReturnNotPermitted");
 SAME(kCFStringEncodingASCII == 0x0600, "kCFStringEncodingASCII");
-SAME(kCFNumberSInt32Type == 3, "kCFNumberSInt32Type");
+SAME(CF_NUMBER_SINT32 == kCFNumberSInt32Type, "kCFNumberSInt32Type");
 SAME((kIORegistryIterateRecursively | kIORegistryIterateParents) == 3, "search");
 SAME(kCFRunLoopRunHandledSource == 4, "kCFRunLoopRunHandledSource");
 SAME(kCFRunLoopRunTimedOut == 3, "kCFRunLoopRunTimedOut");

@@ -40,14 +40,14 @@ config AGENT
     	Macs with CHANNEL_USB_MACOS=1
     -H	Serve over the USB HID device with these IDs: its first interface
     	with a vendor-defined usage page, reports each way and no report
-    	numbers. Slow, but needs no driver. Only on Linux and Windows, in
-    	builds with CHANNEL_HID=1
+    	numbers. Slow, but needs no driver. Only in builds with
+    	CHANNEL_HID=1, and on Apple Silicon Macs with CHANNEL_HID_MACOS=1
 
     Serial, file pairs, USB and HID carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), timeout (s, 60: end the session when the other side has not
     answered for that long; 0 is never), poll (ms, 10: how often file pairs,
-    COM ports, HID on Windows, and USB on Windows and macOS, are read), and
+    COM ports, and USB and HID on Windows and macOS, are read), and
     for file pairs slots (64), slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how
     long to wait for another program using the file to finish). Both sides must
     use the same slots and slot-size.

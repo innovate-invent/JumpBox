@@ -5,41 +5,21 @@
  * Uses IOKit's IOUSBLib, described in Apple's USB Device Interface Guide:
  * https://developer.apple.com/library/archive/documentation/DeviceDrivers/Conceptual/USBBook/
  * Transfers are started with a callback, which is called while this thread
- * runs its CFRunLoop, as reap() does.
- *
- * Cosmopolitan keeps its thread-local storage in register x28 (cosmocc's
- * -ffixed-x28), which Apple's code uses as it likes and puts back before it
- * returns. So while Apple's code runs, no signal handler may, as
- * foreign_tramp.S in Cosmopolitan's libc/dlopen has it too, and a function
- * that it calls must not use errno or anything else thread-local.
- *
- * Not on Intel Macs: cosmo_dlopen() can't load a library there.
+ * runs its CFRunLoop, as reap() does. iokit.h has the rules for calling
+ * Apple's code.
  */
 #ifdef __aarch64__
 #include <cosmo.h>
 #include <errno.h>
-#include <signal.h>
 #include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 
-#include "libc/dlopen/dlfcn.h"
-
+#include "iokit.h"
 #include "usb.h"
 #include "usb-macos.h"
 
-#define FRAMEWORK(name) "/System/Library/Frameworks/" name ".framework/" name
 // The kernel's class for each interface of a configured device.
 #define INTERFACE_CLASS "IOUSBHostInterface"
-// CFStringEncoding, CFNumberType and IORegistryEntrySearchCFProperty()
-// options: kCFStringEncodingASCII, kCFNumberSInt32Type, and
-// kIORegistryIterateRecursively | kIORegistryIterateParents.
-#define ENCODING_ASCII 0x0600
-#define NUMBER_SINT32 3
-#define SEARCH_PARENTS 3
-// CFRunLoopRunInMode(): a source was handled, or none was ready.
-#define RUN_HANDLED_SOURCE 4
-#define RUN_TIMED_OUT 3
 // The largest bulk packet, on a SuperSpeed device.
 #define PACKET_MAX 1024 /* bytes */
 // How long closing waits for cancelled transfers.
@@ -59,27 +39,15 @@ static const struct macos_uuid client_type = {{
 }};
 
 static struct {
-  void (*Release)(const void *object);
-  void *(*StringCreateWithCString)(void *allocator, const char *s, uint32_t encoding);
-  uint8_t (*NumberGetValue)(void *number, long type, void *value);
   void *(*UUIDCreateFromUUIDBytes)(void *allocator, struct macos_uuid bytes);
-  void *(*RunLoopGetCurrent)(void);
   void (*RunLoopAddSource)(void *loop, void *source, void *mode);
   void (*RunLoopRemoveSource)(void *loop, void *source, void *mode);
-  int32_t (*RunLoopRunInMode)(void *mode, double seconds, uint32_t one_source);
-  void **DefaultMode;
-} cf;
+} cf_usb;
 static struct {
-  void *(*ServiceMatching)(const char *name);
-  int32_t (*ServiceGetMatchingServices)(uint32_t port, void *matching, uint32_t *iterator);
-  uint32_t (*IteratorNext)(uint32_t iterator);
-  int32_t (*ObjectRelease)(uint32_t object);
-  void *(*RegistryEntrySearchCFProperty)(uint32_t entry, const char *plane,
-    void *key, void *allocator, uint32_t options);
   int32_t (*CreatePlugInInterfaceForService)(uint32_t service, void *type,
     void *interface, struct macos_plugin ***plugin, int32_t *score);
   int32_t (*DestroyPlugInInterface)(struct macos_plugin **plugin);
-} iokit;
+} iokit_usb;
 
 struct usb_macos {
   struct macos_interface **interface;
@@ -89,59 +57,22 @@ struct usb_macos {
   int pid;
 };
 
-static void block_signals(sigset_t *old)
-{
-  sigset_t all;
-
-  sigfillset(&all);
-  sigprocmask(SIG_BLOCK, &all, old);
-}
-
-static void restore_signals(const sigset_t *old)
-{
-  int saved = errno;
-
-  sigprocmask(SIG_SETMASK, old, 0);
-  errno = saved;
-}
-
-// Fill a table of functions from the library at path, with one name for each.
-static int load_table(const char *path, const char *const *names, int count,
-  void *table)
-{
-  void *library = cosmo_dlopen(path, RTLD_NOW), *f;
-  int i;
-
-  for (i = 0; library && i < count; i++) {
-    if (!(f = cosmo_dlsym(library, names[i]))) break;
-    memcpy((char *)table + i * sizeof(f), &f, sizeof(f));
-  }
-  if (library && i == count) return 0;
-  errno = ENOSYS;
-
-  return -1;
-}
-
 static int load_functions(void)
 {
   static const char *const cf_names[] = {
-    "CFRelease", "CFStringCreateWithCString", "CFNumberGetValue",
-    "CFUUIDCreateFromUUIDBytes", "CFRunLoopGetCurrent", "CFRunLoopAddSource",
-    "CFRunLoopRemoveSource", "CFRunLoopRunInMode", "kCFRunLoopDefaultMode",
+    "CFUUIDCreateFromUUIDBytes", "CFRunLoopAddSource", "CFRunLoopRemoveSource",
   }, *const iokit_names[] = {
-    "IOServiceMatching", "IOServiceGetMatchingServices", "IOIteratorNext",
-    "IOObjectRelease", "IORegistryEntrySearchCFProperty",
     "IOCreatePlugInInterfaceForService", "IODestroyPlugInInterface",
   };
-  _Static_assert(sizeof(cf_names) == sizeof(cf), "one name for each member");
-  _Static_assert(sizeof(iokit_names) == sizeof(iokit), "one name for each member");
+  _Static_assert(sizeof(cf_names) == sizeof(cf_usb), "one name for each member");
+  _Static_assert(sizeof(iokit_names) == sizeof(iokit_usb), "one name for each member");
   static int loaded;
 
   if (loaded) return 0;
-  if (load_table(FRAMEWORK("CoreFoundation"), cf_names,
-        sizeof(cf_names) / sizeof(*cf_names), &cf)
-      || load_table(FRAMEWORK("IOKit"), iokit_names,
-        sizeof(iokit_names) / sizeof(*iokit_names), &iokit)) return -1;
+  if (iokit_table_load(IOKIT_FRAMEWORK("CoreFoundation"), cf_names,
+        sizeof(cf_names) / sizeof(*cf_names), &cf_usb)
+      || iokit_table_load(IOKIT_FRAMEWORK("IOKit"), iokit_names,
+        sizeof(iokit_names) / sizeof(*iokit_names), &iokit_usb)) return -1;
   loaded = 1;
 
   return 0;
@@ -166,7 +97,7 @@ static int submit(struct usb *u, struct usb_transfer *t, size_t len)
   sigset_t old;
 
   *(int32_t *)&t->request = 0;
-  block_signals(&old);
+  iokit_signals_block(&old);
   rc = (in ? (*interface)->ReadPipeAsync : (*interface)->WritePipeAsync)(
     interface, pipe, t->data, len, transfer_finished, t);
   if (!rc) t->pending = 1;
@@ -176,7 +107,7 @@ static int submit(struct usb *u, struct usb_transfer *t, size_t len)
       transfer_finished, t);
     if (!rc) t->pending = 2;
   }
-  restore_signals(&old);
+  iokit_signals_restore(&old);
   if (rc) {
     errno = EIO;
     return -1;
@@ -208,27 +139,9 @@ static int transfers_pending(struct usb *u)
   return n;
 }
 
-// Let the callbacks of what has finished run, waiting up to seconds for one.
-// Returns 1 if any may have, 0 if none was ready, or -1 with errno set.
-static int run_callbacks(double seconds)
-{
-  sigset_t old;
-  int32_t rc;
-
-  block_signals(&old);
-  rc = cf.RunLoopRunInMode(*cf.DefaultMode, seconds, 1);
-  restore_signals(&old);
-  if (rc == RUN_HANDLED_SOURCE) return 1;
-  if (rc == RUN_TIMED_OUT) return 0;
-  // The device's source has gone from the run loop.
-  errno = EIO;
-
-  return -1;
-}
-
 static int reap(struct usb *u)
 {
-  int rc = run_callbacks(0);
+  int rc = iokit_callbacks_run(0);
 
   // Unplugged, or an endpoint the device has stopped.
   if (rc >= 0 && transfers_failed(u)) {
@@ -243,7 +156,7 @@ static int reap(struct usb *u)
 static void close_interface(struct usb_macos *m)
 {
   if (m->source) {
-    cf.RunLoopRemoveSource(m->loop, m->source, *cf.DefaultMode);
+    cf_usb.RunLoopRemoveSource(m->loop, m->source, *cf.DefaultMode);
     cf.Release(m->source);
   }
   (*m->interface)->USBInterfaceClose(m->interface);
@@ -258,52 +171,35 @@ static int close_device(struct usb *u)
 
   // A forked child has neither the device nor a CoreFoundation it may use.
   if (m->pid != getpid()) return -1;
-  block_signals(&old);
+  iokit_signals_block(&old);
   (*m->interface)->AbortPipe(m->interface, u->in & ~USB_ENDPOINT_IN);
   (*m->interface)->AbortPipe(m->interface, u->out);
   for (waited = 0; (pending = transfers_pending(u)) && waited < CANCEL_WAIT; ) {
-    int rc = run_callbacks(0.001 /* s */);
+    int rc = iokit_callbacks_run(0.001 /* s */);
 
     if (rc < 0) break;
     waited += !rc;
   }
   close_interface(m);
-  restore_signals(&old);
+  iokit_signals_restore(&old);
   if (pending) return -1;
   free(m);
 
   return 0;
 }
 
-// Read a number that the kernel lists for service or a parent, or -1.
-static int read_number(uint32_t service, const char *name)
-{
-  void *key = cf.StringCreateWithCString(0, name, ENCODING_ASCII), *number;
-  int32_t value = -1;
-
-  if (!key) return -1;
-  number = iokit.RegistryEntrySearchCFProperty(service, "IOService", key, 0,
-    SEARCH_PARENTS);
-  cf.Release(key);
-  if (!number) return -1;
-  if (!cf.NumberGetValue(number, NUMBER_SINT32, &value)) value = -1;
-  cf.Release(number);
-
-  return value;
-}
-
 // The object with an interface's functions, or 0.
 static struct macos_interface **get_interface(uint32_t service)
 {
-  void *type = cf.UUIDCreateFromUUIDBytes(0, client_type),
-    *id = cf.UUIDCreateFromUUIDBytes(0, plugin_id), *interface = 0;
+  void *type = cf_usb.UUIDCreateFromUUIDBytes(0, client_type),
+    *id = cf_usb.UUIDCreateFromUUIDBytes(0, plugin_id), *interface = 0;
   struct macos_plugin **plugin = 0;
   int32_t score;
 
-  if (type && id && !iokit.CreatePlugInInterfaceForService(service, type, id,
+  if (type && id && !iokit_usb.CreatePlugInInterfaceForService(service, type, id,
       &plugin, &score) && plugin) {
     if ((*plugin)->QueryInterface(plugin, interface_id, &interface)) interface = 0;
-    iokit.DestroyPlugInInterface(plugin);
+    iokit_usb.DestroyPlugInInterface(plugin);
   }
   if (type) cf.Release(type);
   if (id) cf.Release(id);
@@ -352,8 +248,7 @@ static int open_interface(struct usb *u, struct macos_interface **interface)
   // Endpoints are listed only once it is open.
   if ((rc = (*interface)->USBInterfaceOpen(interface))) {
     free(m);
-    errno = rc == MACOS_EXCLUSIVE_ACCESS ? EBUSY
-      : rc == MACOS_NOT_PERMITTED || rc == MACOS_NOT_PRIVILEGED ? EACCES : ENODEV;
+    errno = iokit_open_error(rc);
     goto fail;
   }
   if (query_endpoints(u, interface)
@@ -365,7 +260,7 @@ static int open_interface(struct usb *u, struct macos_interface **interface)
     return -1;
   }
   m->loop = cf.RunLoopGetCurrent();
-  cf.RunLoopAddSource(m->loop, m->source, *cf.DefaultMode);
+  cf_usb.RunLoopAddSource(m->loop, m->source, *cf.DefaultMode);
   u->priv = m;
   u->fd = -1;
 
@@ -377,33 +272,29 @@ fail:
   return -1;
 }
 
-static int find_and_open(struct usb *u, int vendor, int product)
+// Open the interface that the kernel has as service, if it is one to use.
+static int open_service(void *context, uint32_t service)
 {
   struct macos_interface **interface;
-  uint32_t iterator = 0, service;
-  int rc = -1, error = ENODEV;
-  void *matching;
-  sigset_t old;
 
-  block_signals(&old);
-  if (load_functions()) error = errno;
-  // This releases matching.
-  else if ((matching = iokit.ServiceMatching(INTERFACE_CLASS))
-      && !iokit.ServiceGetMatchingServices(0, matching, &iterator) && iterator) {
-    while (rc && (service = iokit.IteratorNext(iterator))) {
-      if (read_number(service, "idVendor") == vendor
-          && read_number(service, "idProduct") == product
-          && (interface = get_interface(service))
-          // Of several such interfaces, one may be in use or of no use here.
-          && (rc = open_interface(u, interface)) && errno != ENODEV) error = errno;
-      iokit.ObjectRelease(service);
-    }
-    iokit.ObjectRelease(iterator);
-  }
-  restore_signals(&old);
-  if (rc) errno = error;
+  if (load_functions()) return -1;
+  if ((interface = get_interface(service))) return open_interface(context, interface);
+  errno = ENODEV;
 
-  return rc;
+  return -1;
+}
+
+static int find_and_open(struct usb *u, int vendor, int product)
+{
+  return iokit_device_open(&(struct iokit_search){
+    .class = INTERFACE_CLASS,
+    .vendor_key = "idVendor",
+    .product_key = "idProduct",
+    .vendor = vendor,
+    .product = product,
+    .open = open_service,
+    .context = u,
+  });
 }
 
 const struct usb_backend usb_backend_macos = {

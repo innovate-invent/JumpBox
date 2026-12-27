@@ -64,10 +64,14 @@ if ! $T df 2>&1 | grep -q ' /$'; then
     echo "$m $($T stat -c '%d %D' "$m" 2>&1) $(stat -f '%d %r' "$m" 2>&1) fsid $($T stat -fc %i "$m" 2>&1)"
   done
 fi
-# The USB channel, built in with CHANNEL_USB_MACOS=1: its declarations against
-# Apple's headers, then loading IOKit and finding no such device.
+# The USB and HID channels, built in with CHANNEL_USB_MACOS=1 and
+# CHANNEL_HID_MACOS=1: their declarations against Apple's headers, then loading
+# IOKit and finding no such device.
 check usb-layout "$(cc -fsyntax-only -I"$src/link" "$src/tests/usb-macos-layout.c" 2>&1)" ""
+check hid-layout "$(cc -fsyntax-only -I"$src/link" "$src/tests/hid-macos-layout.c" 2>&1)" ""
 check usb-missing "$($T agent -u 1209:0001 2>&1; echo $?)" "agent: 1209:0001: No such device
+1"
+check hid-missing "$($T agent -H 1209:0001 2>&1; echo $?)" "agent: 1209:0001: No such device
 1"
 # Processes, which JumpBox's process backend lists on macOS.
 /bin/sleep 300 & S=$!

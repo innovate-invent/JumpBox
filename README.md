@@ -32,6 +32,7 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 | `CHANNEL_USB` | `1` | `1` builds in the agent's USB bulk channel (`-u`) for Linux and Windows; `0` leaves it out, and `-u` is refused |
 | `CHANNEL_USB_MACOS` | `0` | `1` also builds that channel in for Apple Silicon Macs, where it is experimental: it has been tested against a stand-in for IOKit, never with a device. Needs `CHANNEL_USB=1`; `0` leaves it out, and `-u` is refused there |
 | `CHANNEL_HID` | `1` | `1` builds in the agent's HID channel (`-H`) for Linux and Windows; `0` leaves it out, and `-H` is refused |
+| `CHANNEL_HID_MACOS` | `0` | `1` also builds that channel in for Apple Silicon Macs, where it is experimental: it has been tested against a stand-in for IOKit, never with a device. Needs `CHANNEL_HID=1`; `0` leaves it out, and `-H` is refused there |
 | `AGENT_SEARCH_INTERVAL` | `2000` ms | How often an agent waiting on several channels looks for new ones and retries those that failed; 1 to 999999999 |
 | `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
 | `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
@@ -112,7 +113,7 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `interval` | 10 | KCP's update interval, ms |
 | `slots` | 64 | File pair: slots in each file |
 | `slot-size` | 4096 | File pair: bytes in each slot, a multiple of 512 and at least `mtu` plus 17. Use a multiple of the storage's sector size, which is 4096 on some drives. |
-| `poll` | 10 | File pair; COM port and HID device on Windows; USB device on Windows and macOS: ms between reads |
+| `poll` | 10 | File pair; COM port on Windows; USB and HID device on Windows and macOS: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 | `lock-wait` | 5 | File pair and `relay -s`: seconds to wait for another program that is using the same file, such as the last session's, to finish; `0` doesn't wait |
 
@@ -133,7 +134,7 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 
 ### USB HID Devices
 
-`-H VID:PID` serves the session over a USB HID device, on Linux and Windows. No driver has to be installed or asked for, but it is slow: a device with 64-byte reports every ms carries at most 64 kB/s each way. The agent uses the device's first HID interface that has:
+`-H VID:PID` serves the session over a USB HID device, on Linux and Windows, and on Apple Silicon Macs in builds with `CHANNEL_HID_MACOS=1`. No driver has to be installed or asked for, but it is slow: a device with 64-byte reports every ms carries at most 64 kB/s each way. The agent uses the device's first HID interface that has:
 
 - a vendor-defined usage page (`ff00` or above), so keyboards and mice are never touched;
 - an input and an output report, of up to 4,096 bytes each;
@@ -143,7 +144,8 @@ The reports carry the same framed bytes as a serial line, one after another. The
 
 - **Linux** needs read and write access to the device's `/dev/hidrawN`, which usually means root or a udev rule, and `/sys`. A second agent on the device says "Device or resource busy", but other programs can still open it, and what they send would reach the operator's side.
 - **Windows** lets no other program open the interface while the agent has it.
-- Other systems refuse with "Function not implemented".
+- **macOS,** in builds with `CHANNEL_HID_MACOS=1`, needs an Apple Silicon Mac, and the agent to run as root or as a user who is logged in at the Mac; otherwise it says "Permission denied". While the agent has the interface, other programs get none of its reports.
+- Other systems, Intel Macs included, refuse with "Function not implemented".
 
 `-a` doesn't look for HID devices.
 
@@ -208,7 +210,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
 - `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. With `--hid` first, the device is a HID one, which also loses reports. The script can play the same devices for a Windows machine.
 - `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine; `--hid` uses the kernel's HID gadget instead.
-- `tests/usb-macos.sh` runs the macOS USB channel on Linux as an arm64 program, against the stand-in for IOKit in `tests/usb-macos-fake.c`; it is part of `make test`. `tests/usb-macos-layout.c` compares its declarations with Apple's headers on a Mac, as part of `tests/macos.sh`, which also looks for a device that isn't there and so needs a build with `CHANNEL_USB_MACOS=1`.
+- `tests/usb-macos.sh` and `tests/hid-macos.sh` run the macOS USB and HID channels on Linux as arm64 programs, against the stand-ins for IOKit in `tests/usb-macos-fake.c` and `tests/hid-macos-fake.c`; they are part of `make test`. `tests/usb-macos-layout.c` and `tests/hid-macos-layout.c` compare the channels' declarations with Apple's headers on a Mac, as part of `tests/macos.sh`, which also looks for devices that aren't there and so needs a build with `CHANNEL_USB_MACOS=1` and `CHANNEL_HID_MACOS=1`.
 - The Systems workflow runs the Linux checks on x86-64 and aarch64, and the Windows and macOS checks, on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints

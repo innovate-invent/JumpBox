@@ -15,10 +15,12 @@ SRCS="$(ls /src/link/*.c)"
 [ "$CHANNEL_USB" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/usb[^/]*$')
 [ "$CHANNEL_USB_MACOS" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/usb-macos[^/]*$')
 [ "$CHANNEL_HID" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/hid[^/]*$')
+[ "$CHANNEL_HID_MACOS" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/hid-macos[^/]*$')
+[ "$CHANNEL_USB_MACOS" = 1 ] || [ "$CHANNEL_HID_MACOS" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/iokit[^/]*$')
 SRCS="$SRCS /kcp/ikcp.c /cobs/cobs.c"
 for f in $SRCS; do
   cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/link -I/kcp -I/cobs \
-    -DCHANNEL_USB_MACOS=${CHANNEL_USB_MACOS:-0} \
+    -DCHANNEL_USB_MACOS=${CHANNEL_USB_MACOS:-0} -DCHANNEL_HID_MACOS=${CHANNEL_HID_MACOS:-0} \
     -c "$f" -o "$(basename "${f%.c}").o"
 done
 OBJS=$(for f in $SRCS; do echo "$(basename "${f%.c}").o"; done)

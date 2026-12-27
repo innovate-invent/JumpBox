@@ -133,6 +133,9 @@ int channel_hid_open(struct channel *ch, const char *id, int poll)
 #ifdef __x86_64__
   else if (IsWindows()) h->backend = &hid_backend_windows;
 #endif // __x86_64__: Cosmopolitan runs on Windows only on x86-64
+#if CHANNEL_HID_MACOS && defined(__aarch64__)
+  else if (IsXnuSilicon()) h->backend = &hid_backend_macos;
+#endif // CHANNEL_HID_MACOS, on Apple Silicon only
   else {
     free(h);
     errno = ENOSYS;

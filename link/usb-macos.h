@@ -2,22 +2,12 @@
  *
  * Copyright 2026 The JumpBox authors
  *
- * Written from the headers named below, as an APE is compiled without Apple's
- * SDK. tests/usb-macos-layout.c compares them where there is one.
- *
- * Arguments narrower than 32 bits are declared as uint32_t: Apple's arm64
- * calling convention has the caller widen them, which the standard one, that
- * Cosmopolitan is compiled for, doesn't.
+ * Written from the headers named below, by the rules in iokit.h.
  */
 #ifndef JUMPBOX_USB_MACOS_H
 #define JUMPBOX_USB_MACOS_H
 
 #include <stdint.h>
-
-// IOReturn values, from IOKit/IOReturn.h.
-#define MACOS_NOT_PRIVILEGED ((int32_t)0xe00002c1)
-#define MACOS_EXCLUSIVE_ACCESS ((int32_t)0xe00002c5)
-#define MACOS_NOT_PERMITTED ((int32_t)0xe00002e2)
 
 // CoreFoundation's CFUUIDBytes, passed by value.
 struct macos_uuid {

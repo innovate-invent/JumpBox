@@ -42,7 +42,8 @@ struct hid_backend {
   void (*close)(struct hid *h);
 };
 
-extern const struct hid_backend hid_backend_linux, hid_backend_windows;
+extern const struct hid_backend hid_backend_linux, hid_backend_windows,
+  hid_backend_macos;
 
 // Take the reports' sizes from an interface's report descriptor. Returns 0,
 // or -1 if it isn't one to use.
