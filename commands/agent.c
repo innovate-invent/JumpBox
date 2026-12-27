@@ -39,9 +39,10 @@ config AGENT
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), timeout (s, 60: end the session when the other side has not
     answered for that long; 0 is never), poll (ms, 10: how often file pairs
-    and Windows COM ports are read), and for file pairs slots (64) and
-    slot-size (bytes, 4096, a multiple of 512). Both sides must use the same
-    slots and slot-size.
+    and Windows COM ports are read), and for file pairs slots (64),
+    slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how long to
+    wait for another program using the file to finish). Both sides must use the
+    same slots and slot-size.
 
     -k	Directory holding authorized_keys (default /zip/jumpbox, inside this file)
     -s	Shell for sessions (default: the login shell; on Windows PowerShell,
@@ -368,10 +369,13 @@ static int candidate_answered(struct candidate *c, int revents)
 // Report why a candidate failed, from errno, or exit if it isn't to be retried.
 static void candidate_failed(struct candidate *c, int retry)
 {
-  if (!retry) perror_exit("%s", c->name);
+  // Of a file pair, the one another program has locked is the one written.
+  char *name = errno == EBUSY && c->write_file ? c->write_file : c->name;
+
+  if (!retry) perror_exit("%s", name);
   // What -a found may come and go without comment.
   if (errno != c->error && !(c->found && errno == ENOENT)) {
-    perror_msg("%s", c->name);
+    perror_msg("%s", name);
     // Say so when a device is back, but not on each new try to connect.
     if (c->kind != CANDIDATE_CONNECT) c->reported = 0;
   }
@@ -391,6 +395,9 @@ static struct candidate *candidate_wait(struct linklayer_options *o)
 
   // The directory holding this program, keeping the slash if that's the root.
   if (s) s[s == dir] = 0;
+  // A file in use is tried again with the other failures, without holding up
+  // the other channels.
+  if (retry) o->lock_wait = 0;
   for (;;) {
     now = millitime();
     if (now >= search) {

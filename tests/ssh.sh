@@ -122,20 +122,29 @@ ssh -O exit -o ControlPath=$PWD/cm cm 2>/dev/null
 # client's side. serial-line.py stands in for a serial line, noisy if asked.
 R="$S -o ProxyCommand='$T relay"
 head -c 200000 /dev/urandom > small
+gone(){ for i in $(seq 150); do kill -0 $1 2>/dev/null || { echo gone; return; }; sleep 0.1; done; echo running; }
+# Wait for an agent whose session is over, and return its exit status. One that
+# lost its session would wait for another for ever.
+ends(){ [ "$(gone $1)" = gone ] || { echo "FAIL agent still running 15 s after its session"; failures=$((failures + 1)); kill -9 $1; }; wait $1; }
 files(){ $T agent -k keys -r m2a -w a2m "$@" 2>>agent.log & A=$!; }
 files; t files-command "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
-wait $A; rc=$?; t files-agent-exits "echo $rc" 0
+ends $A; rc=$?; t files-agent-exits "echo $rc" 0
 files; t files-input "$R -r a2m -w m2a 2>>relay.log' $USER@files jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
-wait $A
+ends $A
 files; t files-exit-status "$R -r a2m -w m2a 2>>relay.log' $USER@files exit 7; echo \$?" 7
-wait $A
+ends $A
 files -o slots=8; t files-slots-differ "$R -r a2m -w m2a' $USER@files echo hi 2>&1 | grep -c 'Protocol error'" 1
-wait $A
+ends $A
+# One program at a time writes a file: another says so, or waits its turn.
+files; for i in $(seq 50); do [ -s a2m ] && break; sleep 0.1; done; sleep 0.5; B=$A
+t files-in-use "$T agent -k keys -r m2a -w a2m -o lock-wait=1 2>&1 | grep -c 'a2m: .*busy'" 1
+files -o lock-wait=10; sleep 0.5; kill $B; wait $B 2>/dev/null
+t files-waits-for-lock "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
+ends $A
 # A side that vanishes mid-session, killed outright as Windows' ssh kills its
 # ProxyCommand: the other side must notice within seconds, with short
 # keepalive and timeout settings. logins waits for one more login than now.
 logins(){ n=$(grep -c 'auth succeeded' agent.log); for i in $(seq 100); do [ "$(grep -c 'auth succeeded' agent.log)" -gt "$n" ] && break; sleep 0.1; done; }
-gone(){ for i in $(seq 150); do kill -0 $1 2>/dev/null || { echo gone; return; }; sleep 0.1; done; echo running; }
 n=$(grep -c 'auth succeeded' agent.log)
 files -K 1 -o timeout=3
 eval "$R -r a2m -w m2a 2>>relay.log' $USER@files sleep 100 &"; C=$!
@@ -156,12 +165,12 @@ rm -f m2a a2m
 several(){ $T agent -k keys -c 127.0.0.1:1 -r m2a -w a2m -t $PWD/tty-a "$@" 2>several.log & A=$!; }
 PORT=$((PORT+1)); several -l 127.0.0.1:$PORT
 t several-files "$R -r a2m -w m2a 2>>relay.log' $USER@files echo hi" hi
-wait $A; t several-agent-exits "echo $?" 0
+ends $A; t several-agent-exits "echo $?" 0
 t several-serving "grep -c 'serving m2a' several.log" 1
 PORT=$((PORT+1)); several -l 127.0.0.1:$PORT
 for i in $(seq 50); do grep -q "waiting on 127.0.0.1:$PORT" several.log && break; sleep 0.1; done
 t several-listen "$S -p $PORT $USER@127.0.0.1 echo hi" hi
-wait $A
+ends $A
 # An operator who starts listening after the agent has failed to connect.
 PORT=$((PORT+1)); $T agent -k keys -c 127.0.0.1:$PORT -c 127.0.0.1:1 2>several.log & A=$!
 for i in $(seq 50); do grep -q "127.0.0.1:$PORT: Connection refused" several.log && break; sleep 0.1; done
@@ -171,7 +180,7 @@ kill $A 2>/dev/null; wait $A
 $T agent -k keys -a 2>several.log & A=$!
 sleep 1; dd if=/dev/zero of=jumpbox.to-agent bs=4096 count=65 2>/dev/null; cp jumpbox.to-agent jumpbox.from-agent
 t find-files "$R -r jumpbox.from-agent -w jumpbox.to-agent 2>>relay.log' $USER@files echo hi" hi
-wait $A
+ends $A
 t find-files-serving "grep -c 'serving .*/jumpbox.to-agent' several.log" 1
 rm -f m2a a2m jumpbox.to-agent jumpbox.from-agent
 
@@ -179,18 +188,18 @@ line(){ python3 "$tests/serial-line.py" $PWD/tty-a $PWD/tty-r "$@" & L=$!; for i
 serial(){ $T agent -k keys -t $PWD/tty-a "$@" 2>>agent.log & A=$!; }
 line; serial
 t serial-command "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
-wait $A; rc=$?; t serial-agent-exits "echo $rc" 0
+ends $A; rc=$?; t serial-agent-exits "echo $rc" 0
 serial; t serial-input "$R -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
-wait $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
+ends $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
 # A serial device among several channels, which appears after the agent starts.
 several -t $PWD/tty-none; sleep 1; line
 t several-serial "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
-wait $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
+ends $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
 # One byte in 1,000 lost and another corrupted: two-thirds of 512-byte frames
 # would be damaged, so the MTU is smaller.
 line 0.001 0.001; serial -o mtu=128
 t serial-noisy-input "$R -o mtu=128 -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < small | cut -c1-64" "$(sum small)"
-wait $A; kill $L; wait $L 2>/dev/null
+ends $A; kill $L; wait $L 2>/dev/null
 
 t refused-without-keys "$S -o ProxyCommand='$T agent -k nowhere 2>>agent.log' $USER@x echo hi >/dev/null 2>&1; echo \$?" 255
 echo "--- agent log"; tail -5 agent.log

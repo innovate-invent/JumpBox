@@ -55,10 +55,11 @@ int channel_serial_open(struct channel *ch, const char *path, int baud, int poll
 // Open a file pair: read_path is written by the other side, and write_path,
 // created when missing, by this one. Each holds a header and a ring of slots
 // slots of slot_size bytes, a multiple of 512, read every poll ms. The files
-// are read and written past the system's cache where it can be. Returns 0, or
-// -1 with errno set.
+// are read and written past the system's cache where it can be. write_path is
+// locked while open; if another program has it open, waits up to lock_wait s.
+// Returns 0, or -1 with errno set: EBUSY when the file is still in use then.
 int channel_files_open(struct channel *ch, const char *read_path,
-  const char *write_path, int slots, int slot_size, int poll);
+  const char *write_path, int slots, int slot_size, int poll, int lock_wait);
 
 // Call found(path, arg) for each serial port on a USB device, and leave out
 // built-in ones. Returns 0, or -1 with errno set.

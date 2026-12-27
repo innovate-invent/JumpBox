@@ -44,6 +44,9 @@
 #ifndef LINKLAYER_TIMEOUT
 #define LINKLAYER_TIMEOUT 60 /* s */
 #endif
+#ifndef LINKLAYER_LOCK_WAIT
+#define LINKLAYER_LOCK_WAIT 5 /* s */
+#endif
 
 struct linklayer_options {
   int mtu;       // largest KCP segment, with its 24-byte header
@@ -54,6 +57,8 @@ struct linklayer_options {
   int poll;      // file pair: interval between reads
   int timeout;   // s: end the link when something sent has waited this long
                  // for an acknowledgement with nothing heard; 0 is never
+  int lock_wait; // s: file pair: how long to wait for another program that
+                 // is writing this side's file to finish
 };
 
 // Fill o with the defaults above.

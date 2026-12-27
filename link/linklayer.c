@@ -67,6 +67,7 @@ void linklayer_options_init(struct linklayer_options *o)
     .slot_size = LINKLAYER_SLOT_SIZE,
     .poll = LINKLAYER_POLL,
     .timeout = LINKLAYER_TIMEOUT,
+    .lock_wait = LINKLAYER_LOCK_WAIT,
   };
 }
 
@@ -87,6 +88,7 @@ int linklayer_options_set(struct linklayer_options *o, const char *key_value)
     {"slot-size", offsetof(struct linklayer_options, slot_size), 512, 512},
     {"poll", offsetof(struct linklayer_options, poll), 1},
     {"timeout", offsetof(struct linklayer_options, timeout), 0},
+    {"lock-wait", offsetof(struct linklayer_options, lock_wait), 0},
   };
   const char *eq = strchr(key_value, '=');
   char *end;

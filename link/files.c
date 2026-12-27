@@ -32,6 +32,10 @@
  * at a time. A slot may be seen half written; the link layer's checksum
  * catches that. Where the cache can't be passed by, each write is flushed and
  * the cached copy dropped before each read.
+ *
+ * Each side locks the file it writes for as long as it is open. A side that is
+ * finishing may still have a header to write, which would otherwise replace
+ * that of the next session's side.
  */
 #include <cosmo.h>
 #include <errno.h>
@@ -56,6 +60,11 @@
 #define PAGE_ALIGN 16384 /* bytes */
 // macOS's fcntl() to leave a file out of the cache (bsd/sys/fcntl.h).
 #define XNU_F_NOCACHE 48
+// The byte that is locked: past any data, as Windows keeps other programs from
+// reading what is locked, and the same whatever the slots and slot size.
+#define LOCK_OFFSET ((off_t)1 << 40) /* bytes */
+// How often a lock that another program holds is tried again.
+#define LOCK_RETRY 20 /* ms */
 // Header fields, as byte offsets.
 enum {
   HEADER_MAGIC = 0,
@@ -178,6 +187,34 @@ static int open_uncached(struct files *f, const char *path, int flags)
       && (fd = open(path, flags, 0600)) >= 0) f->cached = 1;
 
   return fd;
+}
+
+// Lock the file this side writes, waiting up to lock_wait s for a program that
+// has it. The lock goes when the file is closed or the process ends. Returns
+// 0, or -1 with errno EBUSY.
+static int lock_written(struct files *f, int lock_wait)
+{
+  long tries = lock_wait * 1000L / LOCK_RETRY;
+
+  for (;;) {
+    // Written by fcntl() on some systems, so filled in for each try.
+    struct flock lock = {
+      .l_type = F_WRLCK,
+      .l_whence = SEEK_SET,
+      .l_start = LOCK_OFFSET,
+      .l_len = 1,
+    };
+
+    if (!fcntl(f->write_fd, F_SETLK, &lock)) return 0;
+    if (errno == EINTR) continue;
+    // Storage without locks is used all the same.
+    if (errno != EAGAIN && errno != EACCES) return 0;
+    if (tries-- <= 0) {
+      errno = EBUSY;
+      return -1;
+    }
+    usleep(LOCK_RETRY * 1000);
+  }
 }
 
 // Write this side's header, a whole slot.
@@ -322,7 +359,8 @@ static const struct channel_ops files_ops = {
 };
 
 int channel_files_open(struct channel *ch, const char *read_path,
-  const char *write_path, int slots, int slot_size, int poll)
+  const char *write_path, int slots, int slot_size, int poll,
+  int lock_wait)
 {
   struct files *f;
   off_t size = (off_t)(1 + slots) * slot_size;
@@ -347,6 +385,8 @@ int channel_files_open(struct channel *ch, const char *read_path,
   // A file that already has room is used as it is: it may be preallocated on
   // storage the other side reads.
   if ((f->write_fd = open_uncached(f, write_path, O_RDWR | O_CREAT | O_CLOEXEC)) < 0) goto fail;
+  // Before anything is written: another session may still be using it.
+  if (lock_written(f, lock_wait)) goto fail_fd;
   if (fstat(f->write_fd, &st) || (st.st_size < size && ftruncate(f->write_fd, size)))
     goto fail_fd;
   memcpy(f->header + HEADER_MAGIC, FILES_MAGIC, 4);

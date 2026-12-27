@@ -26,7 +26,7 @@ config RELAY
     -r	With -w, read FILE, written by the agent, and write -w FILE, created
     	if missing
     -o	Link layer setting, as for agent: mtu, window, interval, timeout,
-    	slots, slot-size or poll
+    	slots, slot-size, poll or lock-wait
 */
 
 #define FOR_relay
@@ -62,7 +62,7 @@ int relay_channel_open(struct channel *ch, struct linklayer_options *o,
   if (tty) return channel_serial_open(ch, tty, baud ? baud : CHANNEL_SERIAL_BAUD,
     o->poll);
   if (channel_files_open(ch, read_file, write_file, o->slots, o->slot_size,
-    o->poll)) return -1;
+    o->poll, o->lock_wait)) return -1;
   if (ch->cached)
     error_msg("%s: file pair is cached: changes made by another device may not be seen",
       write_file);
