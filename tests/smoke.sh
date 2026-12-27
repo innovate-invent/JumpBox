@@ -69,6 +69,7 @@ t kolkata "TZ=Asia/Kolkata $T date -d @0 +%H:%M" 05:30
 # Names any bytes can make up: newline, control character, trailing dot and space, malformed UTF-8
 odd(){ mkdir o; for n in $'a\nb' $'a\001b' a. 'a ' $'a\377'; do $T touch "o/$n" && $T mkdir "o/d$n" && $T touch m && $T mv m "o/m$n"; done; }
 t oddnames "odd; $T cp -a o p && $T tar cf o.tar o && mkdir q && $T tar xf o.tar -C q && diff -r o p && diff -r o q/o && ls -A o -b | wc -l" 15
+t date-percent "$T date -u -d @0 +%Y%" 1970%
 t date-epoch "$T date -u -D %s -d 1234567890 +%F" 2009-02-13
 # Matching goes on after a NUL, which tar --transform's names rely on.
 t sed-nul "printf 'one\0two' | $T sed s/t/x/ | od -An -c | tr -d ' \n'" 'one\0xwo'
