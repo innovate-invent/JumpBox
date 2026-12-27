@@ -1,9 +1,11 @@
 Run the command named by the file when it ends in .com or .exe; on Windows,
 also end the name at a backslash and ignore its case.
 
+diff --git a/lib/portability.c b/lib/portability.c
+index d461834..0a26184 100644
 --- a/lib/portability.c
 +++ b/lib/portability.c
-@@ -526,6 +526,26 @@
+@@ -583,6 +583,26 @@ int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
  
    return result;
  }
@@ -30,6 +32,8 @@ also end the name at a backslash and ignore its case.
  #endif
  
  // Signals required by POSIX 2008:
+diff --git a/lib/portability.h b/lib/portability.h
+index 715739b..59793f2 100644
 --- a/lib/portability.h
 +++ b/lib/portability.h
 @@ -66,6 +66,7 @@
@@ -38,20 +42,22 @@ also end the name at a backslash and ignore its case.
  #define mknod(path, mode, dev) mknodat(AT_FDCWD, path, mode, dev)
 +char *command_basename(char *path);
  
- // Cosmopolitan has no xattr calls.
- #include <errno.h>
-@@ -79,6 +80,8 @@
-   { errno = ENOTSUP; return -1; }
- static inline ssize_t xattr_fset(int fd, const char *name, const void *value,
-   size_t size, int flags) { errno = ENOTSUP; return -1; }
+ // Cosmopolitan has no <sys/xattr.h>; lib/portability.c calls the kernel.
+ ssize_t xattr_get(const char *, const char *, void *, size_t);
+@@ -73,6 +74,8 @@ ssize_t xattr_lget(const char *, const char *, void *, size_t);
+ ssize_t xattr_fget(int fd, const char *, void *, size_t);
+ ssize_t xattr_flist(int, char *, size_t);
+ ssize_t xattr_fset(int, const char *, const void *, size_t, int);
 +#else
 +#define command_basename(path) basename(path)
  #endif
  
  #ifndef AT_FDCWD             // Kernel commit 5590ff0d5528 2006
+diff --git a/main.c b/main.c
+index a573568..bb567e2 100644
 --- a/main.c
 +++ b/main.c
-@@ -312,7 +312,7 @@
+@@ -312,7 +312,7 @@ void toybox_main(void)
    // (Leave toys.which null to disable suid return logic.)
    // Try dereferencing symlinks until we hit a recognized name
    while (s) {

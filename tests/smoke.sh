@@ -80,6 +80,11 @@ t tail-pipe "printf 'a\nb\n' | timeout 5 $T tail -f -n1; echo \$?" "b
 echo one > grows; (sleep .5; echo two >> grows) &
 t tail-stdin "timeout 2 $T tail -f < grows" "one
 two"
+# Extended attributes, where this directory's filesystem keeps them.
+if python3 -c 'import os; os.setxattr("d/f", "user.jumpbox", b"kept")' 2>/dev/null; then
+  t cp-xattr "$T cp --preserve=xattr d/f xa && python3 -c 'import os; print(os.getxattr(\"xa\", \"user.jumpbox\").decode())'" kept
+  t cp-no-xattr "$T cp d/f xb && python3 -c 'import os; print(os.listxattr(\"xb\"))'" "[]"
+else echo "skip cp-xattr: no user attributes here"; fi
 # run: a command line with the system's interpreter, or a program directly.
 t run-c "$T run -c 'echo \"a  b\"; exit 3'; echo \$?" "a  b
 3"

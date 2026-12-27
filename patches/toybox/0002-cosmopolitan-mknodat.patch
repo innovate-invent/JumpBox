@@ -1,9 +1,11 @@
 Create FIFOs and device nodes. Cosmopolitan 4.0.2 refuses FIFOs in mknod()
 and declares no mknodat().
 
+diff --git a/lib/portability.c b/lib/portability.c
+index 833d0ce..b50ce21 100644
 --- a/lib/portability.c
 +++ b/lib/portability.c
-@@ -392,6 +392,9 @@
+@@ -449,6 +449,9 @@ int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
    return result;
  }
  
@@ -13,14 +15,10 @@ and declares no mknodat().
  // As of 10.15, macOS offers an fcntl F_PREALLOCATE rather than fallocate()
  // or posix_fallocate() calls. The fcntl only (as the name implies)
  // pre-allocates, so we also need to ftruncate() afterwards.
-@@ -407,6 +410,61 @@
-   if (fcntl(fd, F_PREALLOCATE, &f) == -1) result = errno;
-   else if (ftruncate(fd, maxof(offset+length, fdlength(fd)))) result = errno;
-   errno = e;
-+  return result;
-+}
-+#endif
-+
+@@ -468,6 +471,61 @@ int posix_fallocate(int fd, off_t offset, off_t length)
+ }
+ #endif
+ 
 +#ifdef __COSMOPOLITAN__
 +#include <cosmo.h>
 +
@@ -72,18 +70,24 @@ and declares no mknodat().
 +  close(old_dirfd);
 +  errno = err;
 +
-   return result;
- }
- #endif
++  return result;
++}
++#endif
++
+ // Signals required by POSIX 2008:
+ // http://pubs.opengroup.org/onlinepubs/9699919799/basedefs/signal.h.html
+ 
+diff --git a/lib/portability.h b/lib/portability.h
+index ea83e9a..715739b 100644
 --- a/lib/portability.h
 +++ b/lib/portability.h
-@@ -63,6 +63,9 @@
- 
+@@ -64,6 +64,9 @@
  #ifdef __COSMOPOLITAN__
  #include <sys/sysmacros.h>
-+
+ 
 +int mknodat(int, const char*, mode_t, dev_t);
 +#define mknod(path, mode, dev) mknodat(AT_FDCWD, path, mode, dev)
- 
- // Cosmopolitan has no xattr calls.
- #include <errno.h>
++
+ // Cosmopolitan has no <sys/xattr.h>; lib/portability.c calls the kernel.
+ ssize_t xattr_get(const char *, const char *, void *, size_t);
+ ssize_t xattr_lget(const char *, const char *, void *, size_t);

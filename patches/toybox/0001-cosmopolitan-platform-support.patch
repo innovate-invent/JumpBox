@@ -1,7 +1,9 @@
 Let toybox build with Cosmopolitan: device numbers, filesystem type
-names, unsupported extended attributes, and the mount list from
+names, extended attributes on Linux and macOS, and the mount list from
 setmntent(), which Cosmopolitan builds on systems other than Linux.
 
+diff --git a/lib/portability.c b/lib/portability.c
+index b048dca..833d0ce 100644
 --- a/lib/portability.c
 +++ b/lib/portability.c
 @@ -93,7 +93,9 @@ struct mtab_list *xgetmountlist(char *path)
@@ -15,16 +17,76 @@ setmntent(), which Cosmopolitan builds on systems other than Linux.
  
  #include <mntent.h>
  
-@@ -368,6 +370,8 @@ ssize_t xattr_fset(int fd, const char* name,
+@@ -368,6 +370,68 @@ ssize_t xattr_fset(int fd, const char* name,
  #elif defined(__IsBSD__)
  #warning no xattr support in BSD
  // No xattr for bsd
 +#elif defined(__COSMOPOLITAN__)
-+// No xattr support
++#include <cosmo.h>
++
++// Cosmopolitan has the system calls for Linux and macOS but no wrappers for
++// them (libc/sysv/syscalls.sh). macOS takes a position and options after
++// Linux's arguments, and has an option where Linux has the l* calls. Linux
++// ignores the extra arguments.
++ssize_t sys_getxattr(const char *, const char *, void *, size_t, unsigned, int);
++ssize_t sys_lgetxattr(const char *, const char *, void *, size_t);
++ssize_t sys_fgetxattr(int, const char *, void *, size_t, unsigned, int);
++ssize_t sys_flistxattr(int, char *, size_t, int);
++int sys_fsetxattr(int, const char *, const void *, size_t, unsigned, int);
++
++// macOS's XATTR_NOFOLLOW (bsd/sys/xattr.h).
++#define XATTR_XNU_NOFOLLOW 1
++
++static int xattr_supported(void)
++{
++  if (IsLinux() || IsXnu()) return 1;
++  errno = ENOTSUP;
++
++  return 0;
++}
++
++ssize_t xattr_get(const char *path, const char *name, void *value, size_t size)
++{
++  if (!xattr_supported()) return -1;
++
++  return sys_getxattr(path, name, value, size, 0, 0);
++}
++
++ssize_t xattr_lget(const char *path, const char *name, void *value, size_t size)
++{
++  if (!xattr_supported()) return -1;
++  if (IsLinux()) return sys_lgetxattr(path, name, value, size);
++
++  return sys_getxattr(path, name, value, size, 0, XATTR_XNU_NOFOLLOW);
++}
++
++ssize_t xattr_fget(int fd, const char *name, void *value, size_t size)
++{
++  if (!xattr_supported()) return -1;
++
++  return sys_fgetxattr(fd, name, value, size, 0, 0);
++}
++
++ssize_t xattr_flist(int fd, char *list, size_t size)
++{
++  if (!xattr_supported()) return -1;
++
++  return sys_flistxattr(fd, list, size, 0);
++}
++
++ssize_t xattr_fset(int fd, const char *name, const void *value, size_t size,
++  int flags)
++{
++  if (!xattr_supported()) return -1;
++  // Linux has its flags where macOS has the position.
++  if (IsLinux()) return sys_fsetxattr(fd, name, value, size, flags, 0);
++
++  return sys_fsetxattr(fd, name, value, size, 0, flags);
++}
  #else
  #error
  #endif
-@@ -521,7 +525,7 @@ int dev_minor(int dev)
+@@ -521,7 +585,7 @@ int dev_minor(int dev)
    return ((dev&0xfff00000)>>12)|(dev&0xff);
  #elif defined(__APPLE__)
    return dev&0xffffff;
@@ -33,7 +95,7 @@ setmntent(), which Cosmopolitan builds on systems other than Linux.
    return minor(dev);
  #else
  #error
-@@ -535,7 +539,7 @@ int dev_major(int dev)
+@@ -535,7 +599,7 @@ int dev_major(int dev)
    return (dev&0xfff00)>>8;
  #elif defined(__APPLE__)
    return (dev>>24)&0xff;
@@ -42,7 +104,7 @@ setmntent(), which Cosmopolitan builds on systems other than Linux.
    return major(dev);
  #else
  #error
-@@ -549,7 +553,7 @@ int dev_makedev(int major, int minor)
+@@ -549,7 +613,7 @@ int dev_makedev(int major, int minor)
    return (minor&0xff)|((major&0xfff)<<8)|((minor&0xfff00)<<12);
  #elif defined(__APPLE__)
    return (minor&0xffffff)|((major&0xff)<<24);
@@ -51,7 +113,7 @@ setmntent(), which Cosmopolitan builds on systems other than Linux.
    return makedev(major, minor);
  #else
  #error
-@@ -559,7 +563,7 @@ int dev_makedev(int major, int minor)
+@@ -559,7 +623,7 @@ int dev_makedev(int major, int minor)
  
  char *fs_type_name(struct statfs *statfs)
  {
@@ -61,28 +123,22 @@ setmntent(), which Cosmopolitan builds on systems other than Linux.
    // are registered. They do give you the name directly though, so use that.
    return statfs->f_fstypename;
 diff --git a/lib/portability.h b/lib/portability.h
-index fa497c1..80b9f6f 100644
+index fa497c1..ea83e9a 100644
 --- a/lib/portability.h
 +++ b/lib/portability.h
-@@ -61,6 +61,23 @@
+@@ -61,6 +61,17 @@
  // Various constants old build environments (or glibc, hiding behind
  // _GNU_SOURCE) might not have even if kernel does.
  
 +#ifdef __COSMOPOLITAN__
 +#include <sys/sysmacros.h>
 +
-+// Cosmopolitan has no xattr calls.
-+#include <errno.h>
-+static inline ssize_t xattr_get(const char *path, const char *name, void *value,
-+  size_t size) { errno = ENOTSUP; return -1; }
-+static inline ssize_t xattr_lget(const char *path, const char *name,
-+  void *value, size_t size) { errno = ENOTSUP; return -1; }
-+static inline ssize_t xattr_fget(int fd, const char *name, void *value,
-+  size_t size) { errno = ENOTSUP; return -1; }
-+static inline ssize_t xattr_flist(int fd, char *list, size_t size)
-+  { errno = ENOTSUP; return -1; }
-+static inline ssize_t xattr_fset(int fd, const char *name, const void *value,
-+  size_t size, int flags) { errno = ENOTSUP; return -1; }
++// Cosmopolitan has no <sys/xattr.h>; lib/portability.c calls the kernel.
++ssize_t xattr_get(const char *, const char *, void *, size_t);
++ssize_t xattr_lget(const char *, const char *, void *, size_t);
++ssize_t xattr_fget(int fd, const char *, void *, size_t);
++ssize_t xattr_flist(int, char *, size_t);
++ssize_t xattr_fset(int, const char *, const void *, size_t, int);
 +#endif
 +
  #ifndef AT_FDCWD             // Kernel commit 5590ff0d5528 2006
