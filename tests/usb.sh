@@ -10,25 +10,11 @@ cd "$(mktemp -d)"
 failures=0
 t(){ r=$(eval "$2" 2>&1); if [ "$r" = "$3" ]; then echo "ok $1 ($SECONDS s)"; else echo "FAIL $1: got [$r] want [$3]"; tail -5 console | sed 's/^/  machine: /'; failures=$((failures + 1)); fi; }
 
-# The machine: a shell, a few tools with their libraries, and USB's modules.
-mkdir -p root/{bin,dev,proc,sys,tmp,keys,etc,root,lib/modules}
-cp "$ape" root/jumpbox.com; cp "$ape" jumpbox; chmod +x root/jumpbox.com jumpbox
-for p in bash sh mount cat sleep sha256sum head insmod uname; do
-  f=$(readlink -f "$(command -v $p)"); cp "$f" root/bin/$p
-  ldd "$f" | grep -o '/[^ ]*' | while read -r l; do mkdir -p "root$(dirname "$l")"; cp -Ln "$l" "root$l"; done
-done
-modprobe -S "$version" -a --show-depends xhci-pci ehci-pci | awk '/^insmod/ && !seen[$2]++ {print $2}' > modules
-while read -r m; do cp "$m" root/lib/modules/; echo "/lib/modules/$(basename "$m")"; done < modules > root/lib/modules/order
-ssh-keygen -q -t ed25519 -N '' -f key; cp key.pub root/keys/authorized_keys
-echo 'root:x:0:0:root:/root:/bin/sh' > root/etc/passwd
-echo /bin/sh > root/etc/shells
-cat > root/init <<'I'
-#!/bin/sh
-export PATH=/bin HOME=/root
-mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
-mkdir() { /jumpbox.com mkdir "$@"; }
-mkdir -p /dev/pts; mount -t devpts devpts /dev/pts
-while read -r m; do insmod $m; done < /lib/modules/order
+. "$tests/usb-machine.sh"
+cp "$ape" jumpbox; chmod +x jumpbox
+machine_files "$ape" "$version" sha256sum uname
+machine_modules "$version" xhci-pci ehci-pci
+machine_init <<'I'
 /jumpbox.com agent -u 1209:0001; echo "alone rc=$?"
 /jumpbox.com agent -u nonsense; echo "nonsense rc=$?"
 # The second channel, on which nothing listens, makes the agent wait.
@@ -37,13 +23,9 @@ while :; do
   echo "agent rc=$?"
 done
 I
-chmod +x root/init
-(cd root && find . | cpio -o -H newc --quiet) > initrd
-qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1G -display none -no-reboot \
-  -kernel /boot/vmlinuz-$version -initrd initrd -append 'console=ttyS0 quiet panic=-1' \
-  -serial file:console -device qemu-xhci -chardev socket,id=usb,path=qemu,server=on,wait=off \
+machine_run $version -device qemu-xhci -chardev socket,id=usb,path=qemu,server=on,wait=off \
   -device usb-redir,chardev=usb &
-trap 'kill %1' EXIT
+trap 'kill $(jobs -p)' EXIT
 
 plug(){ python3 "$tests/usb-device.py" "$@" qemu line > device.log 2>&1 & D=$!; for i in $(seq 100); do grep -q ready device.log && break; sleep 0.1; done; }
 unplug(){ kill $D 2>/dev/null; wait $D 2>/dev/null; }

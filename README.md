@@ -111,7 +111,7 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `slot-size` | 4096 | File pair: bytes in each slot, a multiple of 512 and at least `mtu` plus 17. Use a multiple of the storage's sector size, which is 4096 on some drives. |
 | `poll` | 10 | File pair, and COM port and USB device on Windows: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
-| `lock-wait` | 5 | File pair: seconds to wait for another program that is writing the same file, such as the last session's, to finish; `0` doesn't wait |
+| `lock-wait` | 5 | File pair and `relay -s`: seconds to wait for another program that is using the same file, such as the last session's, to finish; `0` doesn't wait |
 
 The defaults are the build-time constants `LINKLAYER_MTU`, `LINKLAYER_WINDOW`, `LINKLAYER_INTERVAL`, `LINKLAYER_SLOTS`, `LINKLAYER_SLOT_SIZE`, `LINKLAYER_POLL`, `LINKLAYER_TIMEOUT` and `LINKLAYER_LOCK_WAIT`. Both sides must be given the same `slots` and `slot-size`; an agent whose files' layout differs from its peer's stops with a protocol error.
 
@@ -119,13 +119,23 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 
 ### USB Devices
 
-`-u VID:PID`, with a USB device's vendor and product IDs in hexadecimal, serves the session over the device's first vendor-specific interface (class `ff`) that has a bulk endpoint each way, on Linux and Windows. The interface may be one of several on the device. The endpoints carry the same framed bytes as a serial line, so whatever passes them on unchanged to a terminal or serial line there lets `relay -t` be the operator's side. The device may send transfers of any length: the agent reads one packet at a time, and ends its own transfers with a short or empty packet. `-o` sets the link layer as for serial lines.
+`-u VID:PID`, with a USB device's vendor and product IDs in hexadecimal, serves the session over the device's first vendor-specific interface (class `ff`) that has a bulk endpoint each way, on Linux and Windows. The interface may be one of several on the device. The endpoints carry the same framed bytes as a serial line, so whatever passes them on unchanged to a terminal or serial line there lets `relay -t` be the operator's side; on the device itself, `relay -s` uses the endpoint files. The device may send transfers of any length: the agent reads one packet at a time, and ends its own transfers with a short or empty packet. `-o` sets the link layer as for serial lines.
 
 `-a` doesn't use USB devices this way. While the agent waits on one, no other program can open its interface; if another program or a driver has it, the agent says "Device or resource busy".
 
 - **Linux** needs write access to the device's file under `/dev/bus/usb`, which usually means root or a udev rule, and `/sys`. An interface that a kernel driver uses can't be taken.
 - **Windows** needs its own WinUSB driver on the interface. The device can ask for it with [Microsoft OS descriptors](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb), naming a `DeviceInterfaceGUIDs` value of its choice, so nothing has to be installed; the agent finds the GUID by itself.
 - Other systems refuse with "Function not implemented".
+
+### Relay on Byte Streams
+
+`relay -s -r FILE -w FILE` is the operator's side of the same framed bytes on two files that are byte streams, and exist already, instead of a file pair: named pipes, or the endpoint files of a Linux USB gadget's FunctionFS. It runs on the device, whose own scripts set the gadget up: a vendor-specific interface with a bulk endpoint each way. `-r` is the endpoint the host writes (OUT) and `-w` the one it reads (IN); the files are numbered in the order of the descriptors, so with IN first:
+
+```
+ssh -o ServerAliveInterval=30 -o ProxyCommand='jumpbox.com relay -s -r /dev/ffs/ep2 -w /dev/ffs/ep1' USER@x
+```
+
+It may start before the host has set the device up, and ends with "Cannot send after transport endpoint shutdown" when the device is unplugged. The file it reads is locked (`flock()`) until it ends, so a session started at once waits up to `lock-wait` for the last one to finish. Windows refuses `-s` with "Function not implemented".
 
 ### Running Programs
 
@@ -156,7 +166,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 
 - **Listening agent:** `ssh -p 2222 USER@HOST`.
 - **Agent on standard input and output:** `ssh -o ProxyCommand='CHANNEL jumpbox.com agent' USER@x`, where `CHANNEL` carries the bytes, such as another `ssh` or a serial tool.
-- **Agent on a serial line or file pair:** `ssh -o ProxyCommand='jumpbox.com relay -t /dev/ttyUSB0' USER@x`, or `relay -r out -w in` for a file pair, with the agent's files swapped and the same `-o` settings. `relay` carries its standard input and output through the link layer until either side closes.
+- **Agent on a serial line or file pair:** `ssh -o ProxyCommand='jumpbox.com relay -t /dev/ttyUSB0' USER@x`, or `relay -r out -w in` for a file pair, with the agent's files swapped and the same `-o` settings. On a USB gadget, `relay -s` (see "Relay on Byte Streams"). `relay` carries its standard input and output through the link layer until either side closes.
 - **Agent connecting out:** accept the connection and run the client over it, for example `ssh -o ProxyCommand='nc -l -p 2222' USER@x`.
 - **Files:** Dropbear has no SFTP server, so use `scp -O` with OpenSSH, or `tar` over a session. The agent runs its own `scp` for these, so the machine needs none. A remote path is not expanded by a shell: quote one with spaces (`USER@x:'dir/a b'`), and give globs and `~` only where the machine has an `scp` of its own.
 
@@ -171,6 +181,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
 - `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. The script can play the same device for a Windows machine.
+- `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine.
 - The Systems workflow runs the Linux checks on x86-64 and aarch64, and the Windows and macOS checks, on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 
 ## Constraints

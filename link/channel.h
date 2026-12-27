@@ -75,6 +75,15 @@ int channel_usb_open(struct channel *ch, const char *id, int poll);
 int channel_files_open(struct channel *ch, const char *read_path,
   const char *write_path, int slots, int slot_size, int poll, int lock_wait);
 
+// Open a pair of byte streams that exist already: read_path, which the other
+// side writes, and write_path, which it reads, such as a USB gadget's endpoint
+// files or named pipes. They need not be pollable. read_path is locked while
+// open; if another program has it, waits up to lock_wait s. A read that keeps
+// finding a file's end is tried again every poll ms. Returns 0, or -1 with
+// errno set: EBUSY when the file is still in use then, ENOSYS on Windows.
+int channel_streams_open(struct channel *ch, const char *read_path,
+  const char *write_path, int poll, int lock_wait);
+
 // Call found(path, arg) for each serial port on a USB device, and leave out
 // built-in ones. Returns 0, or -1 with errno set.
 int channel_serial_find(void (*found)(const char *path, void *arg), void *arg);

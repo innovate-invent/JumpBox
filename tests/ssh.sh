@@ -191,6 +191,26 @@ t serial-command "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi
 ends $A; rc=$?; t serial-agent-exits "echo $rc" 0
 serial; t serial-input "$R -t $PWD/tty-r 2>>relay.log' $USER@serial jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
 ends $A; kill $L; wait $L 2>/dev/null; rm -f tty-a tty-r
+# Byte streams: named pipes, whose other ends are joined to the line. Each
+# session starts while the last one's relay may still be finishing.
+line; mkfifo to-relay from-relay
+cat tty-r 1<> to-relay & C1=$!; cat 0<> from-relay > tty-r & C2=$!
+SR="$R -s -r to-relay -w from-relay 2>>relay.log' $USER@streams"
+serial -K 2 -o timeout=5
+t streams-command "$SR echo hi" hi
+ends $A; rc=$?; t streams-agent-exits "echo $rc" 0
+serial; t streams-input "$SR jumpbox sha256sum < big | cut -c1-64" "$(sum big)"
+ends $A
+serial; t streams-output "$SR cat $PWD/big | cat > back; sum back" "$(sum big)"
+ends $A
+serial; t streams-exit-status "$SR exit 7; echo \$?" 7
+ends $A
+# One program at a time reads a stream.
+$T relay -s -r to-relay -w from-relay < <(sleep 3) >/dev/null 2>&1 & B=$!; sleep 0.5
+t streams-in-use "$T relay -s -r to-relay -w from-relay -o lock-wait=1 </dev/null 2>&1 | grep -c 'to-relay, from-relay: .*busy'" 1
+kill $B; wait $B 2>/dev/null
+t streams-missing "$T relay -s -r nowhere -w from-relay </dev/null 2>&1 | grep -c 'No such file'" 1
+kill $C1 $C2 $L; wait $C1 $C2 $L 2>/dev/null; rm -f tty-a tty-r to-relay from-relay back
 # A serial device among several channels, which appears after the agent starts.
 several -t $PWD/tty-none; sleep 1; line
 t several-serial "$R -t $PWD/tty-r 2>>relay.log' $USER@serial echo hi" hi

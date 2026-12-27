@@ -57,8 +57,8 @@ struct linklayer_options {
   int poll;      // file pair: interval between reads
   int timeout;   // s: end the link when something sent has waited this long
                  // for an acknowledgement with nothing heard; 0 is never
-  int lock_wait; // s: file pair: how long to wait for another program that
-                 // is writing this side's file to finish
+  int lock_wait; // s: file pair and streams: how long to wait for another
+                 // program that is using this side's file to finish
 };
 
 // Fill o with the defaults above.

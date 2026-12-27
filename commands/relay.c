@@ -1,16 +1,17 @@
-/* relay.c - Carry standard input and output over a serial line or file pair
+/* relay.c - Carry standard input and output over a serial line, file pair or
+ * byte streams
  *
  * Copyright 2026 The JumpBox authors
  *
  * No standard
 
-USE_RELAY(NEWTOY(relay, "<0>0t:b#r:w:o*[!tr][!tw]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_RELAY(NEWTOY(relay, "<0>0t:b#r:w:o*s[!tr][!tw][!ts]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config RELAY
   bool "relay"
   default y
   help
-    usage: relay -t TTY [-b BAUD] | -r FILE -w FILE [-o KEY=VALUE]...
+    usage: relay -t TTY [-b BAUD] | [-s] -r FILE -w FILE [-o KEY=VALUE]...
 
     Carry standard input and output to an agent over a serial line or a pair
     of files, with the agent's link layer, until either side closes. Use it
@@ -25,6 +26,9 @@ config RELAY
     -t	Serial device TTY (/dev/ttyUSB0, COM3), at -b BAUD (default 115200)
     -r	With -w, read FILE, written by the agent, and write -w FILE, created
     	if missing
+    -s	The -r and -w files are byte streams that exist already, not a file
+    	pair: a USB gadget's endpoint files, or named pipes. For an agent's
+    	-u, read the endpoint the host writes (OUT) and write the other (IN)
     -o	Link layer setting, as for agent: mtu, window, interval, timeout,
     	slots, slot-size, poll or lock-wait
 */
@@ -80,7 +84,10 @@ void relay_main(void)
   if (!TT.t && !TT.r && !TT.w) help_exit("needs -t, or -r and -w");
   if (!TT.t && (!TT.r || !TT.w)) error_exit("-r and -w go together");
   relay_options(&o, TT.o);
-  if (relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w))
+  if (FLAG(s)) {
+    if (channel_streams_open(&ch, TT.r, TT.w, o.poll, o.lock_wait))
+      perror_exit("%s, %s", TT.r, TT.w);
+  } else if (relay_channel_open(&ch, &o, TT.t, TT.b, TT.r, TT.w))
     perror_exit("%s", TT.t ? : TT.w);
   if (!(l = linklayer_open(&ch, &o))) perror_exit("link");
   // ssh sends its ProxyCommand SIGHUP as it exits (kill_proxy_command() in
