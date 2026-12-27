@@ -4,7 +4,7 @@
  *
  * No standard
 
-USE_AGENT(NEWTOY(agent, ">0al*c*k:s:t*b#r*w*o*K#<0u*", TOYFLAG_USR|TOYFLAG_BIN))
+USE_AGENT(NEWTOY(agent, ">0al*c*k:s:t*b#r*w*o*K#<0u*H*", TOYFLAG_USR|TOYFLAG_BIN))
 
 config AGENT
   bool "agent"
@@ -12,7 +12,7 @@ config AGENT
   # Serial lines and file pairs open through relay.c.
   depends on RELAY
   help
-    usage: agent [-a] [-l [ADDR:]PORT]... [-c HOST:PORT]... [-t TTY]... [-b BAUD] [-r FILE -w FILE]... [-u VID:PID]... [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
+    usage: agent [-a] [-l [ADDR:]PORT]... [-c HOST:PORT]... [-t TTY]... [-b BAUD] [-r FILE -w FILE]... [-u VID:PID]... [-H VID:PID]... [-o KEY=VALUE]... [-k DIR] [-s SHELL] [-K SECONDS]
 
     Serve one SSH session, then exit. The session runs as the user who
     started the agent, whatever login name the client gives, and only
@@ -38,13 +38,17 @@ config AGENT
     	hexadecimal: its first vendor-specific interface with a bulk endpoint
     	each way. Only in builds with CHANNEL_USB=1, and on Apple Silicon
     	Macs with CHANNEL_USB_MACOS=1
+    -H	Serve over the USB HID device with these IDs: its first interface
+    	with a vendor-defined usage page, reports each way and no report
+    	numbers. Slow, but needs no driver. Only on Linux and Windows, in
+    	builds with CHANNEL_HID=1
 
-    Serial, file pairs and USB carry the session with a link layer, tuned with
+    Serial, file pairs, USB and HID carry the session with a link layer, tuned with
     -o KEY=VALUE: mtu (bytes, default 512), window (segments, 32), interval
     (ms, 10), timeout (s, 60: end the session when the other side has not
     answered for that long; 0 is never), poll (ms, 10: how often file pairs,
-    COM ports, and USB on Windows and macOS, are read), and for file pairs slots
-    (64), slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how
+    COM ports, HID on Windows, and USB on Windows and macOS, are read), and
+    for file pairs slots (64), slot-size (bytes, 4096, a multiple of 512) and lock-wait (s, 5: how
     long to wait for another program using the file to finish). Both sides must
     use the same slots and slot-size.
 
@@ -81,7 +85,7 @@ config AGENT
 #endif
 
 GLOBALS(
-  struct arg_list *u;
+  struct arg_list *H, *u;
   long K;
   struct arg_list *o, *w, *r;
   long b;
@@ -202,7 +206,7 @@ int relay_channel_open(struct channel *ch, struct linklayer_options *o,
 struct candidate {
   struct candidate *next;
   enum {CANDIDATE_LISTEN, CANDIDATE_CONNECT, CANDIDATE_SERIAL, CANDIDATE_FILES,
-    CANDIDATE_USB} kind;
+    CANDIDATE_USB, CANDIDATE_HID} kind;
   // As given or found: [ADDR:]PORT, HOST:PORT, a serial device, the file of
   // a pair that this side reads, with the one it writes, or VID:PID.
   char *name, *write_file;
@@ -331,6 +335,10 @@ static int candidate_open(struct candidate *c, struct linklayer_options *o)
   if (c->kind == CANDIDATE_USB) rc = channel_usb_open(&c->ch, c->name, o->poll);
   else
 #endif // CHANNEL_USB
+#if CHANNEL_HID
+  if (c->kind == CANDIDATE_HID) rc = channel_hid_open(&c->ch, c->name, o->poll);
+  else
+#endif // CHANNEL_HID
   rc = relay_channel_open(&c->ch, o, serial ? c->name : 0, TT.b, c->name, c->write_file);
   if (rc) return -1;
   if (!(c->link = linklayer_open(&c->ch, o))) {
@@ -527,8 +535,18 @@ void agent_main(void)
     error_exit("built without the USB channel (CHANNEL_USB=0)");
 #endif // CHANNEL_USB
   }
-  if (TT.o && !FLAG(a) && !TT.t && !TT.r && !TT.u)
-    error_exit("-o needs -a, -t, -u, or -r and -w");
+  for (r = TT.H; r; r = r->next) {
+#if CHANNEL_HID
+    int vendor, product;
+
+    if (channel_usb_id(r->arg, &vendor, &product)) error_exit("-H needs VID:PID");
+    candidate_add(CANDIDATE_HID, r->arg, 0, 0);
+#else // !CHANNEL_HID
+    error_exit("built without the HID channel (CHANNEL_HID=0)");
+#endif // CHANNEL_HID
+  }
+  if (TT.o && !FLAG(a) && !TT.t && !TT.r && !TT.u && !TT.H)
+    error_exit("-o needs -a, -t, -u, -H, or -r and -w");
   if (candidates || FLAG(a)) {
     struct candidate *c = candidate_wait(&o);
 

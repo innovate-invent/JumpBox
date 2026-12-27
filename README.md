@@ -31,6 +31,7 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 | `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands, and the link layer for `agent` and `relay`; `0` leaves them out, and those commands refuse to run |
 | `CHANNEL_USB` | `1` | `1` builds in the agent's USB bulk channel (`-u`) for Linux and Windows; `0` leaves it out, and `-u` is refused |
 | `CHANNEL_USB_MACOS` | `0` | `1` also builds that channel in for Apple Silicon Macs, where it is experimental: it has been tested against a stand-in for IOKit, never with a device. Needs `CHANNEL_USB=1`; `0` leaves it out, and `-u` is refused there |
+| `CHANNEL_HID` | `1` | `1` builds in the agent's HID channel (`-H`) for Linux and Windows; `0` leaves it out, and `-H` is refused |
 | `AGENT_SEARCH_INTERVAL` | `2000` ms | How often an agent waiting on several channels looks for new ones and retries those that failed; 1 to 999999999 |
 | `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
 | `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
@@ -76,13 +77,14 @@ jumpbox.com agent -t /dev/ttyACM0     # a serial line, at 115200 bit/s unless -b
 jumpbox.com agent -t COM3             # a serial line on Windows
 jumpbox.com agent -r in -w out        # a pair of files: read in, write out
 jumpbox.com agent -u 1209:0001        # a USB device's bulk endpoints, by vendor and product ID
+jumpbox.com agent -H 1209:0001        # a USB HID device's reports: slower, but no driver
 jumpbox.com agent -c support.example:2222 -t COM3   # whichever is answered first
 jumpbox.com agent -a                  # whatever the machine offers
 ```
 
 ### Several Channels
 
-`-l`, `-c`, `-t`, `-u` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line, file pair or USB device. It sends nothing on a serial line or USB device before that. A channel that fails is tried again every 2 s (the build parameter `AGENT_SEARCH_INTERVAL`), so a device may be plugged in later. With only one channel, failing to open it ends the agent.
+`-l`, `-c`, `-t`, `-u`, `-H` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line, file pair or USB device. It sends nothing on a serial line or USB device before that. A channel that fails is tried again every 2 s (the build parameter `AGENT_SEARCH_INTERVAL`), so a device may be plugged in later. With only one channel, failing to open it ends the agent.
 
 `-a` adds what the machine offers, now or later:
 
@@ -110,7 +112,7 @@ A serial line may drop or corrupt bytes, and a file pair carries fixed-size slot
 | `interval` | 10 | KCP's update interval, ms |
 | `slots` | 64 | File pair: slots in each file |
 | `slot-size` | 4096 | File pair: bytes in each slot, a multiple of 512 and at least `mtu` plus 17. Use a multiple of the storage's sector size, which is 4096 on some drives. |
-| `poll` | 10 | File pair, and COM port on Windows, and USB device on Windows and macOS: ms between reads |
+| `poll` | 10 | File pair; COM port and HID device on Windows; USB device on Windows and macOS: ms between reads |
 | `timeout` | 60 | Seconds the other side may stay silent while something sent waits for its acknowledgement, after which the link ends; `0` leaves only KCP's own limit of 20 transmissions of a segment |
 | `lock-wait` | 5 | File pair and `relay -s`: seconds to wait for another program that is using the same file, such as the last session's, to finish; `0` doesn't wait |
 
@@ -129,15 +131,37 @@ Each file of a pair holds a header and a ring of slots, and is created at its fu
 - **macOS,** in builds with `CHANNEL_USB_MACOS=1`, needs an Apple Silicon Mac and nothing installed. Give the device itself class and subclass `00`, or `ef`, `02` and `01` if it groups interfaces, and only the interface class `ff`. macOS often [doesn't configure a device](https://developer.apple.com/library/archive/documentation/DeviceDrivers/Conceptual/USBBook/USBDeviceInterfaces/USBDevInterfaces.html) that is itself vendor-specific, and the agent then says "No such device".
 - Other systems, Intel Macs included, refuse with "Function not implemented".
 
+### USB HID Devices
+
+`-H VID:PID` serves the session over a USB HID device, on Linux and Windows. No driver has to be installed or asked for, but it is slow: a device with 64-byte reports every ms carries at most 64 kB/s each way. The agent uses the device's first HID interface that has:
+
+- a vendor-defined usage page (`ff00` or above), so keyboards and mice are never touched;
+- an input and an output report, of up to 4,096 bytes each;
+- no report IDs.
+
+The reports carry the same framed bytes as a serial line, one after another. The device must send every report at its full size, as Linux and Windows drop shorter ones. A report that the data doesn't fill is filled up with zeros, and only after a zero byte, which ends a frame. A lost report is sent again by the link layer. On a Linux USB gadget, `relay -s` does this with the HID function's file (see "Relay on Byte Streams").
+
+- **Linux** needs read and write access to the device's `/dev/hidrawN`, which usually means root or a udev rule, and `/sys`. A second agent on the device says "Device or resource busy", but other programs can still open it, and what they send would reach the operator's side.
+- **Windows** lets no other program open the interface while the agent has it.
+- Other systems refuse with "Function not implemented".
+
+`-a` doesn't look for HID devices.
+
 ### Relay on Byte Streams
 
-`relay -s -r FILE -w FILE` is the operator's side of the same framed bytes on two files that are byte streams, and exist already, instead of a file pair: named pipes, or the endpoint files of a Linux USB gadget's FunctionFS. It runs on the device, whose own scripts set the gadget up: a vendor-specific interface with a bulk endpoint each way. `-r` is the endpoint the host writes (OUT) and `-w` the one it reads (IN); the files are numbered in the order of the descriptors, so with IN first:
+`relay -s -r FILE -w FILE` is the operator's side of the same framed bytes on two files that are byte streams, and exist already, instead of a file pair: named pipes, or the files of a Linux USB gadget, whether FunctionFS's endpoints or a HID function's. It runs on the device, whose own scripts set the gadget up: a vendor-specific interface with a bulk endpoint each way. `-r` is the endpoint the host writes (OUT) and `-w` the one it reads (IN); the files are numbered in the order of the descriptors, so with IN first:
 
 ```
 ssh -o ServerAliveInterval=30 -o ProxyCommand='jumpbox.com relay -s -r /dev/ffs/ep2 -w /dev/ffs/ep1' USER@x
 ```
 
-It may start before the host has set the device up, and ends with "Cannot send after transport endpoint shutdown" when the device is unplugged. The file it reads is locked (`flock()`) until it ends, so a session started at once waits up to `lock-wait` for the last one to finish. macOS has no such locks for named pipes: wait there until the last `relay` has ended. Windows refuses `-s` with "Function not implemented".
+A gadget's HID function has one file for both ways, which exists once the gadget is bound to its controller. Give the function a report descriptor with a vendor-defined usage page and no report IDs:
+
+```
+ssh -o ServerAliveInterval=30 -o ProxyCommand='jumpbox.com relay -s -r /dev/hidg0 -w /dev/hidg0' USER@x
+```
+
+`relay` may start before the host has set the device up, and ends with "Cannot send after transport endpoint shutdown" when the device is unplugged. The file it reads is locked (`flock()`) until it ends, so a session started at once waits up to `lock-wait` for the last one to finish. macOS has no such locks for named pipes: wait there until the last `relay` has ended. Windows refuses `-s` with "Function not implemented".
 
 ### Running Programs
 
@@ -182,8 +206,8 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - `tests/smoke.sh [APE]` runs the quick checks on Linux against any build.
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
-- `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. The script can play the same device for a Windows machine.
-- `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine.
+- `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. With `--hid` first, the device is a HID one, which also loses reports. The script can play the same devices for a Windows machine.
+- `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine; `--hid` uses the kernel's HID gadget instead.
 - `tests/usb-macos.sh` runs the macOS USB channel on Linux as an arm64 program, against the stand-in for IOKit in `tests/usb-macos-fake.c`; it is part of `make test`. `tests/usb-macos-layout.c` compares its declarations with Apple's headers on a Mac, as part of `tests/macos.sh`, which also looks for a device that isn't there and so needs a build with `CHANNEL_USB_MACOS=1`.
 - The Systems workflow runs the Linux checks on x86-64 and aarch64, and the Windows and macOS checks, on GitHub's hosted runners on every push to `main`. Run by hand with `compare`, it also builds with the released cosmocc and with an unmodified Cosmopolitan commit (`base_commit`), to show which failures the fork's fixes cause or cure.
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Play a USB device with a bulk endpoint each way, for a QEMU machine.
 
-Usage: usb-device.py [--composite] [--id VID:PID] QEMU LINK
+Usage: usb-device.py [--hid [--drop N]] [--composite] [--id VID:PID]
+           QEMU LINK
 
 QEMU is the address of QEMU's usb-redir character device, a Unix socket's
 path or HOST:PORT, for QEMU options such as
@@ -15,6 +16,11 @@ and what is written there is what the machine reads, so
 The interface is vendor-specific, and Microsoft OS 2.0 descriptors make Windows
 give it its WinUSB driver. With --composite it is the second of two, after one
 that has no endpoints.
+
+With --hid the interface is a HID one with a vendor-defined usage page and
+reports of 64 bytes each way, one at most each ms from the device, and the
+other interface that --composite adds is a keyboard. --drop loses every Nth
+report in each direction.
 
 The protocol is described at
 https://gitlab.freedesktop.org/spice/usbredir/-/blob/main/docs/usb-redirection-protocol.md
@@ -30,6 +36,10 @@ import tty
 
 PACKET = 512  # bytes, the bulk packet size at high speed
 EP_IN, EP_OUT = 0x81, 0x01
+EP_KEYS = 0x82  # the keyboard's endpoint
+REPORT = 64  # bytes in a HID report
+REPORT_INTERVAL = 0.001  # s between HID reports from the device
+HID_INTERVAL = 4  # bInterval at high speed: 2^(4-1) microframes, 1 ms
 VENDOR_CODE = 0x20  # the control request that Windows fetches its descriptors with
 INTERFACE_GUID = "{9d5c2f0e-6a43-4b1c-8f27-51f0a3f6b7c4}"  # made up for this script
 WINDOWS_8_1 = 0x06030000  # the first version with Microsoft OS 2.0 descriptors
@@ -38,15 +48,25 @@ WINDOWS_8_1 = 0x06030000  # the first version with Microsoft OS 2.0 descriptors
 HELLO, CONNECT, RESET, INTERFACE_INFO, EP_INFO = 0, 1, 3, 4, 5
 SET_CONFIGURATION, GET_CONFIGURATION, CONFIGURATION_STATUS = 6, 7, 8
 SET_ALT, GET_ALT, ALT_STATUS = 9, 10, 11
-CANCEL, CONTROL, BULK = 21, 100, 101
+START_INTERRUPT, STOP_INTERRUPT, INTERRUPT_STATUS = 15, 16, 17
+CANCEL, CONTROL, BULK, INTERRUPT = 21, 100, 101, 103
 CAP_DEVICE_VERSION, CAP_PACKET_SIZE, CAP_64BIT_IDS, CAP_32BIT_BULK = 1, 4, 5, 6
 CAPABILITIES = sum(1 << c for c in (CAP_DEVICE_VERSION, CAP_PACKET_SIZE,
                                     CAP_64BIT_IDS, CAP_32BIT_BULK))
 SUCCESS, CANCELLED, STALL = 0, 1, 4
 SPEED_HIGH = 2
-TYPE_CONTROL, TYPE_BULK, TYPE_INVALID = 0, 2, 255
+TYPE_CONTROL, TYPE_BULK, TYPE_INTERRUPT, TYPE_INVALID = 0, 2, 3, 255
 BULK_HEADER = "<BBHIH"
 CONTROL_HEADER = "<BBBBHHH"
+INTERRUPT_HEADER = "<BBH"
+
+# HID report descriptors: a vendor's page with a report each way, and a boot
+# keyboard's keys (HID specification 1.11, appendix B.1, without its lights).
+VENDOR_REPORTS = bytes.fromhex(
+    "0600ff 0901 a101 1500 26ff00 7508" f"95{REPORT:02x} 0901 8102 0902 9102 c0")
+KEYBOARD_REPORTS = bytes.fromhex(
+    "0501 0906 a101 0507 19e0 29e7 1500 2501 7501 9508 8102"
+    "9501 7508 8101 9506 7508 1500 2565 0507 1900 2965 8100 c0")
 
 
 def utf16(text):
@@ -104,7 +124,38 @@ class Descriptors:
         return {1: self.device, 2: self.config, 15: self.bos}.get(kind)
 
 
+class HidDescriptors(Descriptors):
+    """The same device with HID interfaces, which Windows knows by itself."""
+
+    def __init__(self, vendor, product, composite):
+        super().__init__(vendor, product, composite)
+        self.reports = [KEYBOARD_REPORTS] if composite else []
+        body = self.interface(0, 1, 1, [(EP_KEYS, 8)]) if composite else b""
+        self.reports.append(VENDOR_REPORTS)
+        body += self.interface(self.bulk_interface, 0, 0, [(EP_IN, REPORT), (EP_OUT, REPORT)])
+        self.config = struct.pack("<BBHBBBBB", 9, 2, 9 + len(body),
+                                  self.bulk_interface + 1, 1, 0, 0x80, 50) + body
+        self.device = self.device[:2] + struct.pack("<H", 0x0200) + self.device[4:]
+        self.strings[2] = "Test HID device"
+
+    def interface(self, number, subclass, protocol, endpoints):
+        body = struct.pack("<9B", 9, 4, number, 0, len(endpoints), 3, subclass, protocol, 0)
+        body += struct.pack("<BBHBBBH", 9, 0x21, 0x0111, 0, 1, 0x22, len(self.reports[number]))
+        for endpoint, size in endpoints:
+            body += struct.pack("<BBBBHB", 7, 5, endpoint, TYPE_INTERRUPT, size, HID_INTERVAL)
+        return body
+
+    def get(self, request_type, request, value, index):
+        if (request_type, request, value >> 8) == (0x81, 6, 0x22):
+            return self.reports[index] if index < len(self.reports) else None
+        if value >> 8 == 15 or request == VENDOR_CODE:
+            return None
+        return super().get(request_type, request, value, index)
+
+
 class Device:
+    interface_class = b"\xff"
+
     def __init__(self, sock, terminal, descriptors, vendor, product):
         self.sock, self.terminal, self.descriptors = sock, terminal, descriptors
         self.buffer = b""
@@ -146,19 +197,25 @@ class Device:
         assert capabilities & CAPABILITIES == CAPABILITIES, hex(capabilities)
         self.long_ids = True
 
+    def endpoints(self):
+        """The endpoints beside the control ones: (address, type, size, interface)."""
+        number = self.descriptors.bulk_interface
+        return [(EP_OUT, TYPE_BULK, PACKET, number), (EP_IN, TYPE_BULK, PACKET, number)]
+
     def describe(self, vendor, product):
         interfaces = self.descriptors.bulk_interface + 1
         pad = bytes(32)
         self.send(INTERFACE_INFO, 0, struct.pack("<I32s32s32s32s", interfaces,
-                  bytes(range(interfaces)), b"\xff" * interfaces, pad, pad))
+                  bytes(range(interfaces)), self.interface_class * interfaces, pad, pad))
         kinds, owners, sizes = [TYPE_INVALID] * 32, [0] * 32, [0] * 32
-        for endpoint, kind, size in ((0x00, TYPE_CONTROL, 64), (0x80, TYPE_CONTROL, 64),
-                                     (EP_OUT, TYPE_BULK, PACKET), (EP_IN, TYPE_BULK, PACKET)):
+        intervals = [0] * 32
+        for endpoint, kind, size, owner in ((0x00, TYPE_CONTROL, 64, 0),
+                (0x80, TYPE_CONTROL, 64, 0), *self.endpoints()):
             i = (endpoint & 15) + (16 if endpoint & 0x80 else 0)
-            kinds[i], sizes[i] = kind, size
-            if kind == TYPE_BULK:
-                owners[i] = self.descriptors.bulk_interface
-        self.send(EP_INFO, 0, bytes(kinds) + pad + bytes(owners)
+            kinds[i], sizes[i], owners[i] = kind, size, owner
+            if kind == TYPE_INTERRUPT:
+                intervals[i] = HID_INTERVAL
+        self.send(EP_INFO, 0, bytes(kinds) + bytes(intervals) + bytes(owners)
                   + struct.pack("<32H", *sizes))
         self.send(CONNECT, 0, struct.pack("<BBBBHHH", SPEED_HIGH, 0, 0, 0,
                                           vendor, product, 0x0100))
@@ -224,7 +281,17 @@ class Device:
             if data:
                 return
             self.writes.pop(0)
-            self.reply_bulk(EP_OUT, ident, stream, SUCCESS, length)
+            self.reply_written(ident, stream, length)
+
+    def reply_written(self, ident, stream, length):
+        self.reply_bulk(EP_OUT, ident, stream, SUCCESS, length)
+
+    def wants_terminal(self):
+        return self.reads
+
+    def work(self):
+        """Do what is due. Returns how long until more is, in s, or None."""
+        return None
 
     def read_terminal(self):
         ident, stream, length = self.reads[0]
@@ -241,15 +308,89 @@ class Device:
         while True:
             while packet := self.packet():
                 self.handle(*packet)
-            readable = [self.sock] + ([self.terminal] if self.reads else [])
+            readable = [self.sock] + ([self.terminal] if self.wants_terminal() else [])
             writable = [self.terminal] if self.writes else []
-            readable, writable, _ = select.select(readable, writable, [])
+            readable, writable, _ = select.select(readable, writable, [], self.work())
             if writable:
                 self.write_terminal()
             if self.terminal in readable:
                 self.read_terminal()
             if self.sock in readable:
                 self.receive()
+
+
+class HidDevice(Device):
+    interface_class = b"\x03"
+
+    def __init__(self, *args, drop):
+        self.receiving = False  # the machine is reading reports
+        self.waiting = b""  # from the terminal, for the next reports
+        self.next_report = 0  # when the next one may go
+        self.drop = drop
+        self.counts = {EP_IN: 0, EP_OUT: 0}
+        super().__init__(*args)
+
+    def endpoints(self):
+        number = self.descriptors.bulk_interface
+        keys = [(EP_KEYS, TYPE_INTERRUPT, 8, 0)] if number else []
+        return keys + [(EP_OUT, TYPE_INTERRUPT, REPORT, number),
+                       (EP_IN, TYPE_INTERRUPT, REPORT, number)]
+
+    def dropped(self, endpoint):
+        self.counts[endpoint] += 1
+        return self.drop and self.counts[endpoint] % self.drop == 0
+
+    def handle(self, kind, ident, body):
+        if kind == INTERRUPT:
+            head = struct.calcsize(INTERRUPT_HEADER)
+            endpoint, _, length = struct.unpack(INTERRUPT_HEADER, body[:head])
+            self.writes.append([ident, endpoint, length,
+                                b"" if self.dropped(EP_OUT) else body[head:]])
+        elif kind in (START_INTERRUPT, STOP_INTERRUPT):
+            if body[0] == EP_IN:
+                self.receiving = kind == START_INTERRUPT
+            self.send(INTERRUPT_STATUS, ident, bytes([SUCCESS, body[0]]))
+        else:
+            if kind == RESET:
+                self.receiving = False
+            super().handle(kind, ident, body)
+
+    def reply_written(self, ident, endpoint, length):
+        self.send(INTERRUPT, ident, struct.pack(INTERRUPT_HEADER, endpoint, SUCCESS, length))
+
+    def report_ready(self):
+        # Zeros may only follow a frame, which ends in one, so the rest of a
+        # frame is waited for.
+        return len(self.waiting) >= REPORT or self.waiting.endswith(b"\0")
+
+    def send_report(self):
+        # Linux and Windows both refuse a report that isn't full.
+        report = self.waiting[:REPORT].ljust(REPORT, b"\0")
+        self.waiting = self.waiting[REPORT:]
+        self.next_report = time.monotonic() + REPORT_INTERVAL
+        if not self.dropped(EP_IN):
+            self.send(INTERRUPT, self.counts[EP_IN], struct.pack(
+                INTERRUPT_HEADER, EP_IN, SUCCESS, len(report)) + report)
+
+    def wants_terminal(self):
+        return self.receiving and not self.report_ready()
+
+    def read_terminal(self):
+        try:
+            self.waiting += os.read(self.terminal, 4096)
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EIO):
+                raise
+
+    def work(self):
+        """Send a report if it is time. Returns how long until the next, in s."""
+        if not self.receiving or not self.report_ready():
+            return None
+        left = self.next_report - time.monotonic()
+        if left > 0:
+            return left
+        self.send_report()
+        return 0
 
 
 def connect(address):
@@ -270,6 +411,8 @@ def connect(address):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--hid", action="store_true")
+    parser.add_argument("--drop", type=int, default=0)
     parser.add_argument("--composite", action="store_true")
     # pid.codes' product for tests: https://pid.codes/1209/0001/
     parser.add_argument("--id", default="1209:0001")
@@ -284,8 +427,11 @@ def main():
     if os.path.lexists(args.link):
         os.unlink(args.link)
     os.symlink(os.ttyname(slave), args.link)
-    device = Device(connect(args.qemu), master,
-                    Descriptors(vendor, product, args.composite), vendor, product)
+    descriptors = (HidDescriptors if args.hid else Descriptors)(
+        vendor, product, args.composite)
+    options = {"drop": args.drop} if args.hid else {}
+    device = (HidDevice if args.hid else Device)(
+        connect(args.qemu), master, descriptors, vendor, product, **options)
     print("ready", flush=True)
     device.run()
 

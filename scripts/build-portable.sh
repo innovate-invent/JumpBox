@@ -20,8 +20,9 @@ if [ "$DROPBEAR" = 1 ]; then
   export CFLAGS="$CFLAGS -DJUMPBOX_DROPBEAR=1 -DJUMPBOX_LINK=1 -I/src/link" \
     LDFLAGS="$LDFLAGS /tmp/dropbear-obj/dropbear.o /tmp/link-obj/link.o"
 fi
-# CHANNEL_USB=1 has the agent's USB bulk channel, which it otherwise refuses.
-export CFLAGS="$CFLAGS -DCHANNEL_USB=${CHANNEL_USB:-0}"
+# CHANNEL_USB=1 and CHANNEL_HID=1 have the agent's USB bulk and HID channels,
+# which it otherwise refuses.
+export CFLAGS="$CFLAGS -DCHANNEL_USB=${CHANNEL_USB:-0} -DCHANNEL_HID=${CHANNEL_HID:-0}"
 # ms, from the build parameter; commands/agent.c has the default.
 if [ -n "$AGENT_SEARCH_INTERVAL" ]; then
   export CFLAGS="$CFLAGS -DAGENT_SEARCH_INTERVAL=$AGENT_SEARCH_INTERVAL"

@@ -14,6 +14,7 @@ SRCS="$(ls /src/link/*.c)"
 # A channel left out of the build has none of its code compiled.
 [ "$CHANNEL_USB" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/usb[^/]*$')
 [ "$CHANNEL_USB_MACOS" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/usb-macos[^/]*$')
+[ "$CHANNEL_HID" = 1 ] || SRCS=$(echo "$SRCS" | grep -v '/hid[^/]*$')
 SRCS="$SRCS /kcp/ikcp.c /cobs/cobs.c"
 for f in $SRCS; do
   cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/link -I/kcp -I/cobs \

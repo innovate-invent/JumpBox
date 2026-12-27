@@ -62,9 +62,16 @@ int channel_usb_id(const char *id, int *vendor, int *product);
 // Open the first vendor-specific interface with a bulk endpoint each way on
 // the USB device id, VID:PID. Returns 0, or -1 with errno set: ENODEV when
 // there is none, EBUSY when a driver or another program has it, ENOSYS on a
-// system without a backend. On Windows and macOS it is read every poll ms. Neither this nor channel_usb_id() is there in a build
-// with CHANNEL_USB=0.
+// system without a backend. On Windows and macOS it is read every poll ms. Not
+// there in a build with CHANNEL_USB=0.
 int channel_usb_open(struct channel *ch, const char *id, int poll);
+
+// Open the first HID interface on the USB device id, VID:PID, that has a
+// vendor-defined usage page, input and output reports, and no report numbers.
+// Returns 0, or -1 with errno set: ENODEV when there is none, EBUSY when
+// another program has it, ENOSYS on a system without a backend. On Windows it
+// is read every poll ms. Not there in a build with CHANNEL_HID=0.
+int channel_hid_open(struct channel *ch, const char *id, int poll);
 
 // Open a file pair: read_path is written by the other side, and write_path,
 // created when missing, by this one. Each holds a header and a ring of slots

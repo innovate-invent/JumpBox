@@ -29,6 +29,7 @@ config RELAY
     -s	The -r and -w files are byte streams that exist already, not a file
     	pair: a USB gadget's endpoint files, or named pipes. For an agent's
     	-u, read the endpoint the host writes (OUT) and write the other (IN)
+    	and for its -H give a HID gadget's file, /dev/hidg0, for both
     -o	Link layer setting, as for agent: mtu, window, interval, timeout,
     	slots, slot-size, poll or lock-wait
 */
