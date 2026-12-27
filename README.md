@@ -29,6 +29,7 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 | `COSMOCC_DIR` | none | Another cosmocc to build with, in place of `COSMOCC_SOURCE` |
 | `COSMO_WORK` | `build/cosmo/work` | Where the `cosmopolitan/` submodule is copied and built; the result is `COSMO_WORK/cosmocc` |
 | `DROPBEAR` | `1` | `1` links Dropbear in for the `agent` and `scp` commands, and the link layer for `agent` and `relay`; `0` leaves them out, and those commands refuse to run |
+| `AGENT_SEARCH_INTERVAL` | `2000` ms | How often an agent waiting on several channels looks for new ones and retries those that failed; 1 to 999999999 |
 | `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
 | `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
 | `KCP_DIR` | `kcp` | Checkout of KCP to build the link layer with; it must hold `ikcp.c` and `ikcp.h` |
@@ -78,7 +79,7 @@ jumpbox.com agent -a                  # whatever the machine offers
 
 ### Several Channels
 
-`-l`, `-c`, `-t` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line or file pair. It sends nothing on a serial line before that. A channel that fails is tried again every 2 s, so a device may be plugged in later. With only one channel, failing to open it ends the agent.
+`-l`, `-c`, `-t` and `-r` with `-w` may be repeated and mixed. The agent then waits on all of them and serves the first on which an operator answers: a connection on TCP, or a valid packet from `relay` on a serial line or file pair. It sends nothing on a serial line before that. A channel that fails is tried again every 2 s (the build parameter `AGENT_SEARCH_INTERVAL`), so a device may be plugged in later. With only one channel, failing to open it ends the agent.
 
 `-a` adds what the machine offers, now or later:
 

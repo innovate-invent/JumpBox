@@ -20,6 +20,10 @@ if [ "$DROPBEAR" = 1 ]; then
   export CFLAGS="$CFLAGS -DJUMPBOX_DROPBEAR=1 -DJUMPBOX_LINK=1 -I/src/link" \
     LDFLAGS="$LDFLAGS /tmp/dropbear-obj/dropbear.o /tmp/link-obj/link.o"
 fi
+# ms, from the build parameter; commands/agent.c has the default.
+if [ -n "$AGENT_SEARCH_INTERVAL" ]; then
+  export CFLAGS="$CFLAGS -DAGENT_SEARCH_INTERVAL=$AGENT_SEARCH_INTERVAL"
+fi
 # The process backend, for ps and its relatives where /proc is missing.
 /src/scripts/build-process.sh /tmp/process-obj
 export CFLAGS="$CFLAGS -I/src/process" LDFLAGS="$LDFLAGS /tmp/process-obj/process.o"

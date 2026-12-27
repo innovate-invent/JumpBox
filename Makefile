@@ -29,6 +29,12 @@ DROPBEAR ?= 1
 ifeq ($(filter 0 1,$(DROPBEAR)),)
 $(error DROPBEAR must be 0 or 1)
 endif
+# How often, in ms, an agent waiting on several channels looks for new ones and
+# retries those that failed; commands/agent.c has the default.
+AGENT_SEARCH_INTERVAL ?=
+ifneq ($(shell printf %s '$(AGENT_SEARCH_INTERVAL)' | grep -vxE '[1-9][0-9]{0,8}'),)
+$(error AGENT_SEARCH_INTERVAL must be a whole number of ms, 1 to 999999999)
+endif
 # Checkouts of toybox, and of Dropbear, KCP and cobs-c, built in with
 # DROPBEAR=1. Each defaults to its submodule.
 TOYBOX_DIR ?= toybox
@@ -49,7 +55,7 @@ ifneq ($(words $(wildcard $(COBS_DIR)/cobs.c $(COBS_DIR)/cobs.h)),2)
 $(error COBS_DIR=$(COBS_DIR) has no cobs.c and cobs.h: run git submodule update --init cobs-c)
 endif
 endif
-RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
+RUN = $(PODMAN) run --rm --network=none -e DROPBEAR=$(DROPBEAR) $(if $(AGENT_SEARCH_INTERVAL),-e AGENT_SEARCH_INTERVAL=$(AGENT_SEARCH_INTERVAL)) -v $(CURDIR):/src:ro -v $(abspath $(OUT)):/out $(if $(COSMOCC_DIR),-v $(abspath $(COSMOCC_DIR)):/opt/cosmocc:ro) \
   -v $(abspath $(TOYBOX_DIR)):/toybox:ro \
   $(if $(filter 1,$(DROPBEAR)),-v $(abspath $(DROPBEAR_DIR)):/dropbear:ro -v $(abspath $(KCP_DIR)):/kcp:ro -v $(abspath $(COBS_DIR)):/cobs:ro)
 

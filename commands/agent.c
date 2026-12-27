@@ -72,7 +72,9 @@ config AGENT
 
 // How often, while waiting on several channels, the agent looks for new ones
 // and retries those that failed.
+#ifndef AGENT_SEARCH_INTERVAL
 #define AGENT_SEARCH_INTERVAL 2000 /* ms */
+#endif
 
 GLOBALS(
   long K;
