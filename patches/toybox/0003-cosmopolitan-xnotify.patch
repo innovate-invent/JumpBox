@@ -1,13 +1,13 @@
 Implement the file notification that tail -f uses, by polling.
 
+diff --git a/lib/portability.c b/lib/portability.c
+index e2a154ea..843860cf 100644
 --- a/lib/portability.c
 +++ b/lib/portability.c
-@@ -264,6 +264,65 @@
- 
-       return not->fds[2*i+1];
+@@ -263,6 +263,65 @@ int xnotify_wait(struct xnotify *not, char **path)
      }
-+  }
-+}
+   }
+ }
 +#elif defined(__COSMOPOLITAN__)
 +
 +#ifndef XNOTIFY_POLL_MS
@@ -65,6 +65,8 @@ Implement the file notification that tail -f uses, by polling.
 +      return not->fds[found];
 +    }
 +    msleep(XNOTIFY_POLL_MS);
-   }
- }
++  }
++}
  #else
+ #error
+ #endif

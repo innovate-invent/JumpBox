@@ -3,10 +3,10 @@ and as the start of the file's name. A file whose name starts with toybox
 still works.
 
 diff --git a/main.c b/main.c
-index 044897c..64ef863 100644
+index e1d656ef..ecad6912 100644
 --- a/main.c
 +++ b/main.c
-@@ -34,7 +34,8 @@ struct toy_list *toy_find(char *name)
+@@ -38,7 +38,8 @@ struct toy_list *toy_find(char *name)
    if (!CFG_TOYBOX || strchr(name, '/')) return 0;
  
    // Multiplexer name works as prefix, else skip first entry (it's out of order)
@@ -16,7 +16,7 @@ index 044897c..64ef863 100644
    bottom = 1;
  
    // Binary search to find this command.
-@@ -309,6 +310,9 @@ void toybox_main(void)
+@@ -314,6 +315,9 @@ void toybox_main(void)
    unsigned width = 80;
    struct toy_list *tl;
  
@@ -27,7 +27,7 @@ index 044897c..64ef863 100644
    // "run -c LINE", so this binary can serve as a shell.
    if (s && !strcmp(s, "-c") && (tl = toy_find("run"))) {
 diff --git a/toys/other/help.c b/toys/other/help.c
-index 64f6a02..e60b7ae 100644
+index 64f6a029..e60b7ae9 100644
 --- a/toys/other/help.c
 +++ b/toys/other/help.c
 @@ -18,7 +18,7 @@ config HELP

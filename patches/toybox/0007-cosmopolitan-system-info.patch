@@ -8,10 +8,10 @@ Cosmopolitan declares sethostname() but provides none, so hostname
 refuses to set the name there and still prints it.
 
 diff --git a/lib/portability.h b/lib/portability.h
-index 00309a5..688bc9f 100644
+index 538390e0..e471963e 100644
 --- a/lib/portability.h
 +++ b/lib/portability.h
-@@ -199,6 +199,9 @@ void *memmem(const void *haystack, size_t haystack_length,
+@@ -195,6 +195,9 @@ int fallocate64(int, int, off_t, off_t);
  #include <sys/statfs.h>
  #include <sys/swap.h>
  #include <sys/sysinfo.h>
@@ -22,7 +22,7 @@ index 00309a5..688bc9f 100644
  
  #ifdef __APPLE__
 diff --git a/toys/lsb/hostname.c b/toys/lsb/hostname.c
-index 3c15b86..b2ee96a 100644
+index ef85775e..f4b79517 100644
 --- a/toys/lsb/hostname.c
 +++ b/toys/lsb/hostname.c
 @@ -54,8 +54,13 @@ void hostname_main(void)
@@ -40,7 +40,7 @@ index 3c15b86..b2ee96a 100644
    }
  
 diff --git a/toys/posix/getconf.c b/toys/posix/getconf.c
-index a6685ee..2d5ed6a 100644
+index 929fba67..a710d183 100644
 --- a/toys/posix/getconf.c
 +++ b/toys/posix/getconf.c
 @@ -31,6 +31,11 @@ config GETCONF

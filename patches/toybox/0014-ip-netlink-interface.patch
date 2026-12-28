@@ -15,6 +15,8 @@ Faults fixed along the way:
 - "up" listed the addresses of interfaces that are down, and "link show
   dev NAME" was refused.
 
+diff --git a/toys/pending/ip.c b/toys/pending/ip.c
+index b03f817e..93679d80 100644
 --- a/toys/pending/ip.c
 +++ b/toys/pending/ip.c
 @@ -24,9 +24,13 @@ config IP
@@ -255,22 +257,17 @@ Faults fixed along the way:
 +    sprintf(str+3*i-!!i, ":%02x"+!i, bytes[i]);
  }
  
- static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
-@@ -914,9 +922,11 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
-     {NULL,-1}};
-   char *lname = get_flag_string(hwtypes, iface->ifi_type, 0);
+ static int get_link_info(struct nlmsghdr *h, struct linkdata *link, char **argv)
+@@ -907,6 +915,8 @@ static int get_link_info(struct nlmsghdr *h, struct linkdata *link, char **argv)
+   lname = arphrd_list[ii].name;
  
--  link->next = link->prev = 0;
-+  memset(link, 0, sizeof(*link));
+   memset(link, 0, sizeof(*link));
 +  link->txqueuelen = -1;
 +  strcpy(link->state, "UNKNOWN");
    link->iface_type = iface->ifi_type;
--  if (!lname) error_exit("Invalid link.");
-+  if (!lname) lname = xmprintf("[%d]", iface->ifi_type);
    xstrncpy(link->type, lname, IFNAMSIZ);
-   free(lname);
    link->iface_idx = iface->ifi_index;
-@@ -933,14 +943,14 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+@@ -923,14 +933,14 @@ static int get_link_info(struct nlmsghdr *h, struct linkdata *link, char **argv)
              iface->ifi_type == ARPHRD_SIT ||
              iface->ifi_type == ARPHRD_IPGRE)
            inet_ntop(AF_INET, RTA_DATA(attr), link->laddr, 64);
@@ -287,7 +284,7 @@ Faults fixed along the way:
          break;
        case IFLA_MTU:
          link->mtu = *((int*)(RTA_DATA(attr)));
-@@ -948,8 +958,16 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+@@ -938,8 +948,16 @@ static int get_link_info(struct nlmsghdr *h, struct linkdata *link, char **argv)
        case IFLA_QDISC:
          snprintf(link->qdiscpline, IFNAMSIZ, "%s", (char *) RTA_DATA(attr));
          break;
@@ -306,7 +303,7 @@ Faults fixed along the way:
          break;
        case IFLA_LINK:
          link->parent = *((int*)(RTA_DATA(attr)));
-@@ -962,7 +980,7 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+@@ -952,7 +970,7 @@ static int get_link_info(struct nlmsghdr *h, struct linkdata *link, char **argv)
            struct arglist flags[]={{"UNKNOWN", 0}, {"NOTPRESENT", 1},
              {"DOWN", 2}, {"LOWERLAYERDOWN", 3}, {"TESTING", 4},
              {"DORMANT", 5}, {"UP", 6}, {NULL, -1}};
@@ -315,7 +312,7 @@ Faults fixed along the way:
              error_exit("Invalid state.");
            xstrncpy(link->state, lname,IFNAMSIZ);
            free(lname);
-@@ -998,6 +1016,7 @@ static int link_show(char **argv)
+@@ -988,6 +1006,7 @@ static int link_show(char **argv)
    } request;
    uint32_t index = 0;
  
@@ -323,7 +320,7 @@ Faults fixed along the way:
    if (*argv && strcasecmp("up",*argv)) index = get_ifaceindex(*argv, 1);
    memset(&request, 0, sizeof(request));
    request.mhdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg));
-@@ -1021,6 +1040,7 @@ static int iplink(char **argv)
+@@ -1011,6 +1030,7 @@ static int iplink(char **argv)
    if (!*argv) idx = 2;
    else if ((idx = substring_to_idx(*argv++, cmd_objectlist)) == -1)
      help_exit(0);
@@ -331,7 +328,7 @@ Faults fixed along the way:
    ipcmd = cmdobjlist[idx];
    return ipcmd(argv);
  }
-@@ -1034,10 +1054,11 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1024,10 +1044,11 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
    struct rtattr *rta, *rta_tb[IFA_MAX+1] = {0,};
    char *family = toybuf, *scope = toybuf+256, *label = toybuf+512,
         *brd = toybuf+768, *peer = toybuf+1024, *any = toybuf+1280,
@@ -344,7 +341,7 @@ Faults fixed along the way:
    if ((len = h->nlmsg_len - NLMSG_LENGTH(sizeof(*ifa))) < 0) {
      error_msg("wrong nlmsg len %d", len);
      return 0;
-@@ -1057,6 +1078,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1047,6 +1068,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
      label[255] = '\0';
      if (addrinfo.label && fnmatch(addrinfo.label, label, 0))
        return 0;
@@ -357,7 +354,7 @@ Faults fixed along the way:
    }
  
    if (TT.flush) {
-@@ -1068,6 +1095,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1058,6 +1085,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
      }
    }
  
@@ -370,7 +367,7 @@ Faults fixed along the way:
    if (h->nlmsg_type == RTM_DELADDR) printf("Deleted ");
  
    if (TT.singleline) {
-@@ -1075,7 +1108,7 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1065,7 +1098,7 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
      printf("%u: %s",ifa->ifa_index, lbuf);
    }
  
@@ -379,7 +376,7 @@ Faults fixed along the way:
  
    if (ifa->ifa_family == AF_INET) strcpy(family, "    inet ");
    else if (ifa->ifa_family == AF_INET6) strcpy(family, "    inet6 ");
-@@ -1085,25 +1118,22 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1075,25 +1108,22 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
      if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_LOCAL]),
            lbuf, sizeof(lbuf))) perror_exit("inet");
  
@@ -410,7 +407,7 @@ Faults fixed along the way:
  
    if (rta_tb[IFA_ANYCAST]) {
      if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_ANYCAST]),
-@@ -1111,23 +1141,21 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+@@ -1101,23 +1131,21 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
      sprintf(any, " any %s", lbuf);
    }
  
@@ -440,7 +437,7 @@ Faults fixed along the way:
    return 0;
  }
  
-@@ -1151,7 +1179,7 @@ static int ipaddrupdate(char **argv)
+@@ -1141,7 +1169,7 @@ static int ipaddrupdate(char **argv)
    } req;
    typedef struct {
      int family, bytelen, bitlen;
@@ -449,7 +446,7 @@ Faults fixed along the way:
    } option_data;
    option_data local;
  
-@@ -1289,7 +1317,7 @@ static int ipaddrupdate(char **argv)
+@@ -1279,7 +1307,7 @@ static int ipaddrupdate(char **argv)
    req.ifadd.ifa_index = get_ifaceindex(dev, 1);
  
    send_nlmesg(RTM_NEWADDR, 0, AF_UNSPEC, (void *)&req, req.nlm.nlmsg_len);
@@ -458,7 +455,7 @@ Faults fixed along the way:
    addr_ptr = (struct nlmsghdr *) reply;
    for (; NLMSG_OK(addr_ptr, length); addr_ptr = NLMSG_NEXT(addr_ptr, length)) {
      if (addr_ptr->nlmsg_type == NLMSG_DONE)
-@@ -1312,7 +1340,8 @@ static int ipaddr_listflush(char **argv)
+@@ -1302,7 +1330,8 @@ static int ipaddr_listflush(char **argv)
    struct arglist cmd_objectlist[] = {{"to", 0}, {"scope", 1}, {"up", 2},
      {"label", 3}, {"dev", 4}, {NULL, -1}};
  
@@ -468,7 +465,7 @@ Faults fixed along the way:
    memset(&addrinfo, 0, sizeof(addrinfo));
  
    if (TT.flush) {
-@@ -1390,115 +1419,43 @@ static int ipaddr_listflush(char **argv)
+@@ -1380,115 +1409,43 @@ static int ipaddr_listflush(char **argv)
      if (TT.filter_dev && strcmp(TT.filter_dev, temp))
        continue;
      found = 1;
@@ -607,7 +604,7 @@ Faults fixed along the way:
  }
  
  static int ipaddr(char **argv)
-@@ -1512,6 +1469,7 @@ static int ipaddr(char **argv)
+@@ -1502,6 +1459,7 @@ static int ipaddr(char **argv)
    if (!*argv) idx = 1;
    else if ((idx = substring_to_idx(*argv++, cmd_objectlist)) == -1)
      help_exit(0);
@@ -615,7 +612,7 @@ Faults fixed along the way:
  
    ipcmd = cmdobjlist[idx];
    return ipcmd(argv);
-@@ -1542,6 +1500,19 @@ static void show_iproute_help(void)
+@@ -1532,6 +1490,19 @@ static void show_iproute_help(void)
         "	ROUTE := [TYPE] PREFIX [proto RTPROTO] [metric METRIC]");
  }
  
@@ -635,7 +632,7 @@ Faults fixed along the way:
  static void print_rta_metrics(char* out, const struct rtattr *mxattr)
  {
    int32_t tvar = RTA_PAYLOAD(mxattr);
-@@ -1568,12 +1539,12 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+@@ -1558,12 +1529,12 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
        continue;
  
      if (i < sizeof(mx_names)/sizeof(char *) && mx_names[i])
@@ -651,7 +648,7 @@ Faults fixed along the way:
  
      switch (i) {
        case RTAX_RTT:
-@@ -1585,17 +1556,17 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+@@ -1575,17 +1546,17 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
            val /= 4;
  
          if (val >= 1000)
@@ -673,7 +670,7 @@ Faults fixed along the way:
          break;
      }
    }
-@@ -1603,7 +1574,7 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+@@ -1593,7 +1564,7 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
  
  static int display_route_info(struct nlmsghdr *mhdr, char **argv)
  {
@@ -682,7 +679,7 @@ Faults fixed along the way:
    struct rtmsg *msg = NLMSG_DATA(mhdr);
    struct rtattr *rta, *attr[RTA_MAX+1] = {0,};
    int32_t tvar, msglen = mhdr->nlmsg_len - NLMSG_LENGTH(sizeof(struct rtmsg));
-@@ -1645,7 +1616,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1635,7 +1606,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
      if (rta->rta_type <= RTA_MAX) attr[rta->rta_type] = rta;
  
    if (msg->rtm_type != RTN_UNICAST)
@@ -691,7 +688,7 @@ Faults fixed along the way:
    if (attr[RTA_DST]) {
      inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_DST]),
          toybuf, sizeof(toybuf));
-@@ -1655,10 +1626,10 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1645,10 +1616,10 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
      if (gfilter.mdst.family &&
          memcmp(RTA_DATA(attr[RTA_DST]), &gfilter.mdst.addr, gfilter.mdst.len))
        return 0;
@@ -705,7 +702,7 @@ Faults fixed along the way:
  
    if (attr[RTA_SRC]) {
      inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_SRC]),
-@@ -1669,14 +1640,14 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1659,14 +1630,14 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
      if (gfilter.msrc.family &&
          memcmp(RTA_DATA(attr[RTA_SRC]), &gfilter.msrc.addr, gfilter.msrc.len))
        return 0;
@@ -723,7 +720,7 @@ Faults fixed along the way:
    }
    if (gfilter.rvia.family) {
      char tmp[256];
-@@ -1690,23 +1661,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1680,23 +1651,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
    if (attr[RTA_OIF]) {
      if (gfilter.odev !=0 && gfilter.odev != *(int*)RTA_DATA(attr[RTA_OIF]))
        return 0;
@@ -751,7 +748,7 @@ Faults fixed along the way:
        if (ci && ci->rta_expires) {
          int hz = 0;
          FILE *fp = xfopen("/proc/net/psched","r");
-@@ -1720,15 +1690,15 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1710,15 +1680,15 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
            fclose(fp);
          }
          if (!hz) hz = sysconf(_SC_CLK_TCK);
@@ -771,7 +768,7 @@ Faults fixed along the way:
          if_indextoname(*(int*)RTA_DATA(attr[RTA_IIF]), toybuf));
  
    if (attr[RTA_METRICS])
-@@ -1738,7 +1708,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1728,7 +1698,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
      memcpy(toybuf, (void*)mhdr,mhdr->nlmsg_len);
  
    if (TT.flush) {
@@ -780,7 +777,7 @@ Faults fixed along the way:
      struct nlmsghdr* mhdr = (struct nlmsghdr*)toybuf;
      struct rtmsg *msg = NLMSG_DATA(mhdr);
      int tvar, msglen = mhdr->nlmsg_len - NLMSG_LENGTH(sizeof(struct rtmsg));
-@@ -1758,22 +1728,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1748,22 +1718,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
      mhdr->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
      mhdr->nlmsg_type  = RTM_DELROUTE;
      mhdr->nlmsg_pid = 0;
@@ -809,7 +806,7 @@ Faults fixed along the way:
          return 1;
        }
  
-@@ -1781,20 +1751,20 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1771,20 +1741,20 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
            mhdr = NLMSG_NEXT(mhdr, msglen)) {
          switch (mhdr->nlmsg_type) {
            case NLMSG_DONE:
@@ -833,7 +830,7 @@ Faults fixed along the way:
                return 1;
              }
            default:
-@@ -1803,7 +1773,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+@@ -1793,7 +1763,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
        } // End of for loop.
      } // End of while loop.
  
@@ -842,7 +839,7 @@ Faults fixed along the way:
    } else printf("%s\n",out);
    return 0;
  }
-@@ -1893,8 +1863,8 @@ static int route_get(char **argv)
+@@ -1883,8 +1853,8 @@ static int route_get(char **argv)
      mhdr->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
      mhdr->nlmsg_type  = RTM_GETROUTE;
      mhdr->nlmsg_pid = 0;
@@ -853,7 +850,7 @@ Faults fixed along the way:
      send_nlmesg(0, 0, 0, mhdr, mhdr->nlmsg_len);
      filter_nlmesg(display_route_info, NULL);
    }
-@@ -1914,6 +1884,7 @@ static int route_show_flush(char **argv)
+@@ -1904,6 +1874,7 @@ static int route_show_flush(char **argv)
    } request;
  
    if (*argv[-1] == 'f') TT.flush = 1;
@@ -861,7 +858,7 @@ Faults fixed along the way:
    if (TT.flush && !*argv) show_iproute_help();
  
    gfilter.tb = RT_TABLE_MAIN;
-@@ -2036,6 +2007,7 @@ static int route_update(char **argv, unsigned int route_flags)
+@@ -2026,6 +1997,7 @@ static int route_update(char **argv, unsigned int route_flags)
    uint32_t addr[8] = {0,}, netmask = 0;
    uint8_t len = 0;
  
@@ -869,7 +866,7 @@ Faults fixed along the way:
    struct arglist cmd_objectlist[] = {{"src", 0}, {"via", 1}, {"mtu", 2},
      {"lock", 3}, {"protocol", 4}, {"table", 5}, {"dev", 6}, {"oif", 7},
      {"to", 8}, {"metric", 9}, {NULL,-1}
-@@ -2442,6 +2414,7 @@ static int iprule(char **argv)
+@@ -2432,6 +2404,7 @@ static int iprule(char **argv)
      {"show", 1}, {NULL, -1}};
    cmdobj ipcmd, cmdobjlist[] = {ruleupdate, rulelist};
  
@@ -877,7 +874,7 @@ Faults fixed along the way:
    if (!*argv) idx = 1;
    else if ((idx = substring_to_idx(*argv++, options)) == -1)
      show_iprule_help();
-@@ -2803,6 +2776,7 @@ static int iptunnel(char **argv)
+@@ -2793,6 +2766,7 @@ static int iptunnel(char **argv)
    };
    cmdobj ipcmd, cmdobjlist[] = {tunnelupdate, tunnellist};
  
@@ -885,7 +882,7 @@ Faults fixed along the way:
    if (!*argv) idx = 1;
    else if ((idx = substring_to_idx(*argv++, opts)) == -1)
      show_iptunnel_help();
-@@ -2820,9 +2794,9 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
+@@ -2810,9 +2784,9 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
  {
    while (1) {
      struct nlmsghdr *mhdr;
@@ -897,7 +894,7 @@ Faults fixed along the way:
      else if (msglen < 0) {
        error_msg("netlink receive error %s", strerror(errno));
        return 1;
-@@ -2834,8 +2808,6 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
+@@ -2824,8 +2798,6 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
      for (mhdr = (struct nlmsghdr*)TT.gbuf; NLMSG_OK(mhdr, msglen);
          mhdr = NLMSG_NEXT(mhdr, msglen)) {
        int err;
@@ -906,7 +903,7 @@ Faults fixed along the way:
        switch (mhdr->nlmsg_type) {
          case NLMSG_DONE:
            return 0;
-@@ -2906,7 +2878,7 @@ void ip_main(void)
+@@ -2896,7 +2868,7 @@ void ip_main(void)
      }
    }
  
@@ -915,7 +912,7 @@ Faults fixed along the way:
  
    if (isip) {// only for ip
      if (*optargv) {
-@@ -2925,7 +2897,7 @@ void ip_main(void)
+@@ -2915,7 +2887,7 @@ void ip_main(void)
      ipcmd = cmdobjlist[idx];
      toys.exitval = ipcmd(optargv);
    }

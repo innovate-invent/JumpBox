@@ -3,9 +3,11 @@ server runs its shell in, and "run" for a name starting with "-" and no
 arguments, the form it runs a login shell in, so the binary can serve as a
 shell.
 
+diff --git a/main.c b/main.c
+index 7bc698d3..e1d656ef 100644
 --- a/main.c
 +++ b/main.c
-@@ -307,6 +307,23 @@ void toybox_main(void)
+@@ -312,6 +312,23 @@ void toybox_main(void)
    char *toy_paths[] = {"usr/", "bin/", "sbin/", 0}, *s = toys.argv[1];
    int i, j, len = 0;
    unsigned width = 80;

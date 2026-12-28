@@ -4,7 +4,7 @@ With no file arguments the list of files to watch had no room for
 standard input, and tail ended with "xnotify_add overflow".
 
 diff --git a/toys/posix/tail.c b/toys/posix/tail.c
-index 494e151..6b39ec8 100644
+index 2a5218da..db6d3941 100644
 --- a/toys/posix/tail.c
 +++ b/toys/posix/tail.c
 @@ -297,7 +297,8 @@ void tail_main(void)

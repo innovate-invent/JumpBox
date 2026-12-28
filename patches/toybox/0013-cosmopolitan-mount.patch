@@ -5,7 +5,7 @@ and unmounting need Linux: other systems' mount() takes a structure of
 its own for each filesystem.
 
 diff --git a/toys/lsb/mount.c b/toys/lsb/mount.c
-index 84d82e2..20d7de3 100644
+index 48f73feb..5a5b06bd 100644
 --- a/toys/lsb/mount.c
 +++ b/toys/lsb/mount.c
 @@ -148,6 +148,14 @@ static long flag_opts(char *new, long flags, char **more)
@@ -37,7 +37,7 @@ index 84d82e2..20d7de3 100644
    // in reverse order. (Yes I'm using remount as a boolean for a bit here,
    // the double cast is to get gcc to shut up about it.)
 diff --git a/toys/lsb/umount.c b/toys/lsb/umount.c
-index 464b02b..4948b21 100644
+index 2868b1e3..63e20721 100644
 --- a/toys/lsb/umount.c
 +++ b/toys/lsb/umount.c
 @@ -31,6 +31,10 @@ config UMOUNT

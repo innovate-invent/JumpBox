@@ -2,10 +2,10 @@ Run the command named by the file when it ends in .com or .exe; on Windows,
 also end the name at a backslash and ignore its case.
 
 diff --git a/lib/portability.c b/lib/portability.c
-index d461834..0a26184 100644
+index 843860cf..02738797 100644
 --- a/lib/portability.c
 +++ b/lib/portability.c
-@@ -583,6 +583,26 @@ int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
+@@ -593,6 +593,26 @@ int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
  
    return result;
  }
@@ -33,7 +33,7 @@ index d461834..0a26184 100644
  
  // Signals required by POSIX 2008:
 diff --git a/lib/portability.h b/lib/portability.h
-index 715739b..59793f2 100644
+index 0dc9c49b..538390e0 100644
 --- a/lib/portability.h
 +++ b/lib/portability.h
 @@ -66,6 +66,7 @@
@@ -54,10 +54,10 @@ index 715739b..59793f2 100644
  
  #ifndef AT_FDCWD             // Kernel commit 5590ff0d5528 2006
 diff --git a/main.c b/main.c
-index a573568..bb567e2 100644
+index baa05018..7bc698d3 100644
 --- a/main.c
 +++ b/main.c
-@@ -312,7 +312,7 @@ void toybox_main(void)
+@@ -317,7 +317,7 @@ void toybox_main(void)
    // (Leave toys.which null to disable suid return logic.)
    // Try dereferencing symlinks until we hit a recognized name
    while (s) {

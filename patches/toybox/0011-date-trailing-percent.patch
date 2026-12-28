@@ -6,11 +6,11 @@ to strftime(), which needn't accept one: glibc prints it, musl and
 Cosmopolitan fail.
 
 diff --git a/toys/posix/date.c b/toys/posix/date.c
-index 81e6b7e..b7f9a30 100644
+index 48baaf2c..1660b9b6 100644
 --- a/toys/posix/date.c
 +++ b/toys/posix/date.c
-@@ -97,18 +97,21 @@ static void puts_time(char *fmt, struct tm *tm)
- 
+@@ -102,18 +102,21 @@ static void puts_time(char *fmt, time_t tt)
+   if (!tm) error_exit("bad @%lld", (long long)tt);
    for (s = fmt;;s++) {
      long n = 0;
 +    int trailing = 0;
@@ -33,7 +33,7 @@ index 81e6b7e..b7f9a30 100644
      // Do we have any regular work for strftime to do?
      out = toybuf;
      if (*fmt) {
-@@ -124,7 +127,7 @@ static void puts_time(char *fmt, struct tm *tm)
+@@ -129,7 +132,7 @@ static void puts_time(char *fmt, time_t tt)
        strftime(out, 10, "%z", tm);
        memmove(out+4, out+3, strlen(out+3)+1);
        out[3] = ':';

@@ -13,10 +13,10 @@ ps -u and its relatives ask process_uid_byname() about a name the user
 database doesn't list.
 
 diff --git a/lib/lib.c b/lib/lib.c
-index 1bfed02..66f1328 100644
+index 49f5fa48..8641618e 100644
 --- a/lib/lib.c
 +++ b/lib/lib.c
-@@ -1114,12 +1114,59 @@ error:
+@@ -1129,12 +1129,59 @@ error:
  }
  
  // Execute a callback for each PID that matches a process name from a list.
@@ -77,7 +77,7 @@ index 1bfed02..66f1328 100644
  
    while ((entry = readdir(dp))) {
 diff --git a/toys/other/pwdx.c b/toys/other/pwdx.c
-index 9875af9..fbbb714 100644
+index 9875af9a..fbbb7145 100644
 --- a/toys/other/pwdx.c
 +++ b/toys/other/pwdx.c
 @@ -14,6 +14,9 @@ config PWDX
@@ -106,7 +106,7 @@ index 9875af9..fbbb714 100644
        toys.exitval = 1;
      }
 diff --git a/toys/posix/ps.c b/toys/posix/ps.c
-index 582f76c..c2837e0 100644
+index d864f657..bf96aef4 100644
 --- a/toys/posix/ps.c
 +++ b/toys/posix/ps.c
 @@ -505,6 +505,40 @@ static int ps_match_process(long long *slot)

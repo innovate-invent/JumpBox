@@ -41,7 +41,7 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 
 ### Build Inputs
 
-- `toybox/`: submodule, pinned. `patches/toybox/` is applied in order to a copy.
+- `toybox/`: submodule, pinned, from an unchanged mirror of [toybox's repository on Codeberg](https://codeberg.org/landley/toybox). `patches/toybox/` is applied in order to a copy.
 - `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows, built by `make cosmocc`.
 - `dropbear/`: submodule, pinned to a Dropbear release. `patches/dropbear/` is applied in order to a copy, and `config/dropbear.h` is its build configuration.
 - `kcp/` and `cobs-c/`: submodules, pinned. With `link/`, the link layer for serial lines and file pairs, they are built into one object by `scripts/build-link.sh`.
