@@ -5,15 +5,17 @@ requests for interfaces and addresses itself on macOS and Windows. Other
 settings are refused off Linux, whose requests other systems don't share.
 
 Faults fixed along the way:
-- Listing addresses waited forever when the end of the list came in the
-  same message as addresses, none of them wanted.
 - An interface whose other end is in another network namespace, as in
   every container, ended the listing.
 - Output had NUL characters, and text left from an earlier address.
-- Routes were put together by printing a buffer into itself.
 - The state, one byte, was read as four; counters wrapped at 32 bits.
 - "up" listed the addresses of interfaces that are down, and "link show
   dev NAME" was refused.
+
+Changed because the code allows it, though not seen to go wrong:
+- Listing addresses no longer depends on the end of the list coming in a
+  message of its own.
+- Routes are no longer put together by printing a buffer into itself.
 
 diff --git a/toys/pending/ip.c b/toys/pending/ip.c
 index b03f817e..93679d80 100644

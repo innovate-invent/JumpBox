@@ -116,7 +116,7 @@ test: test-image portable
 	$(RUN) localhost/jumpbox-test bash /src/tests/smoke.sh
 	CONTAINER_ENGINE=$(PODMAN) bash tests/start.sh $(OUT)/jumpbox.com localhost/jumpbox-test
 	$(if $(filter 1,$(DROPBEAR)),$(RUN) localhost/jumpbox-test bash /src/tests/ssh.sh)
-	$(RUN) --cap-add=NET_ADMIN localhost/jumpbox-test bash /src/tests/netlink.sh
+	$(RUN) --cap-add=NET_ADMIN --cap-add=SYS_ADMIN localhost/jumpbox-test bash /src/tests/netlink.sh
 	$(if $(filter 1,$(CHANNEL_USB)),$(RUN) localhost/jumpbox-test bash /src/tests/usb-macos.sh)
 	$(if $(filter 1,$(CHANNEL_HID)),$(RUN) localhost/jumpbox-test bash /src/tests/hid-macos.sh)
 

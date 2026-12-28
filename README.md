@@ -202,7 +202,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 
 - `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client. Serial lines are simulated, clean and noisy, by `tests/serial-line.py`, which joins two pseudo-terminals.
 - `tests/start.sh [APE [IMAGE [SHELL]]]` starts the file in Linux containers that lack tools, the C library or usable directories. It needs `podman` or `docker`, and is part of `make test`.
-- `tests/netlink.sh [APE]` runs `ip` on interfaces it creates, and compares JumpBox's own netlink answers with the Linux kernel's. It needs cosmocc and a network namespace of its own with `CAP_NET_ADMIN`, and is part of `make test`.
+- `tests/netlink.sh [APE]` runs `ip` on interfaces it creates, and compares JumpBox's own netlink answers with the Linux kernel's. It needs cosmocc and a network namespace of its own with `CAP_NET_ADMIN`, and with `CAP_SYS_ADMIN` also checks an interface whose lower one is in another namespace. It is part of `make test`. The checks of `ip tunnel` are skipped where the kernel's tunnel modules aren't loaded.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.

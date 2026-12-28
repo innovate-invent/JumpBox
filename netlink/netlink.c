@@ -79,7 +79,17 @@ static void messages_from_freebsd(void *messages, int size)
     } else if (message->nlmsg_type == RTM_NEWROUTE) {
       struct rtmsg *route = NLMSG_DATA(message);
 
+      struct rtattr *attribute = RTM_RTA(route);
+      int left = RTM_PAYLOAD(message);
+
       if (!route->rtm_table) route->rtm_table = RT_TABLE_MAIN;
+      // The number is also in an attribute, which counts where there is one.
+      for (; RTA_OK(attribute, left); attribute = RTA_NEXT(attribute, left)) {
+        uint32_t *table = RTA_DATA(attribute);
+
+        if (attribute->rta_type == RTA_TABLE && !*table)
+          *table = RT_TABLE_MAIN;
+      }
     }
   }
 }
