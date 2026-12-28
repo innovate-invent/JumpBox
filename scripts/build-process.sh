@@ -9,9 +9,9 @@ BIN=/opt/cosmocc/bin
 WORK=/tmp/process-build
 rm -rf "$WORK"; mkdir -p "$WORK" "$OUT/.aarch64"
 cd "$WORK"
-SRCS=$(ls /src/process/*.c)
+SRCS=$(ls /src/process/*.c /src/sysctl/*.c)
 for f in $SRCS; do
-  cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/process \
+  cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/process -I/src/sysctl \
     -c "$f" -o "$(basename "${f%.c}").o"
 done
 OBJS=$(for f in $SRCS; do echo "$(basename "${f%.c}").o"; done)

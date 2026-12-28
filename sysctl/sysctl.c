@@ -1,12 +1,11 @@
-// Process listing: what the systems with sysctl() share.
+// Reading values whose size isn't known beforehand.
 #include <cosmo.h>
 #include <errno.h>
 #include <stdlib.h>
-#include <string.h>
 
-#include "backend.h"
+#include "sysctl.h"
 
-void *process_sysctl_read(int *name, unsigned count, size_t *size)
+void *sysctl_read(int *name, unsigned count, size_t *size)
 {
   void *value = 0, *new;
 
@@ -25,15 +24,4 @@ void *process_sysctl_read(int *name, unsigned count, size_t *size)
   free(value);
 
   return 0;
-}
-
-void process_name_complete(struct process_info *info, const char *path)
-{
-  const char *base = strrchr(path, '/');
-
-  base = base ? base+1 : path;
-
-  // A file renamed since it was started no longer matches the name.
-  if (!strncmp(base, info->name, strlen(info->name)))
-    strlcpy(info->name, base, sizeof(info->name));
 }

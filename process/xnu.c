@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "backend.h"
+#include "sysctl.h"
 
 // sysctl() names, from bsd/sys/sysctl.h.
 #define PROCESS_XNU_CTL_KERN 1
@@ -200,7 +201,7 @@ int process_list_xnu(int (*callback)(struct process_info *info, void *arg),
   char *args;
   int readable;
 
-  if (!(list = process_sysctl_read(all, 4, &size))) return -1;
+  if (!(list = sysctl_read(all, 4, &size))) return -1;
   if (!(args = malloc(PROCESS_XNU_ARGS_MAX))) {
     free(list);
     return -1;

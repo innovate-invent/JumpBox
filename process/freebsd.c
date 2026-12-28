@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "backend.h"
+#include "sysctl.h"
 #include "freebsd.h"
 
 // sysctl() names, from sys/sys/sysctl.h.
@@ -44,7 +45,7 @@ static void process_freebsd_cmdline(struct process_info *info)
   int name[] = {PROCESS_FREEBSD_CTL_KERN, PROCESS_FREEBSD_KERN_PROC,
     PROCESS_FREEBSD_KERN_PROC_ARGS, info->pid};
   size_t size;
-  char *args = process_sysctl_read(name, 4, &size);
+  char *args = sysctl_read(name, 4, &size);
 
   if (!args) return;
 
@@ -105,7 +106,7 @@ int process_list_freebsd(
   size_t size;
   int stop = 0;
 
-  if (!(list = process_sysctl_read(all, 3, &size))) return -1;
+  if (!(list = sysctl_read(all, 3, &size))) return -1;
 
   // A kernel whose records differ would give nonsense.
   if (size < sizeof(*list) || list->structsize != sizeof(*list)) {
