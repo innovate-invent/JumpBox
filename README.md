@@ -34,14 +34,14 @@ The result is `build/out/jumpbox.com`. The first build compiles Cosmopolitan fro
 | `CHANNEL_HID` | `1` | `1` builds in the agent's HID channel (`-H`) for Linux and Windows; `0` leaves it out, and `-H` is refused |
 | `CHANNEL_HID_MACOS` | `0` | `1` also builds that channel in for Apple Silicon Macs, where it is experimental: it has been tested against a stand-in for IOKit, never with a device. Needs `CHANNEL_HID=1`; `0` leaves it out, and `-H` is refused there |
 | `AGENT_SEARCH_INTERVAL` | `2000` ms | How often an agent waiting on several channels looks for new ones and retries those that failed; 1 to 999999999 |
-| `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh` |
+| `TOYBOX_DIR` | `toybox` | Checkout of toybox to build from; it must hold `main.c` and `scripts/make.sh`, and have the changes of the fork's `jumpbox` branch |
 | `DROPBEAR_DIR` | `dropbear` | Checkout of Dropbear to build the SSH server from, with `DROPBEAR=1`; it must hold `configure` and `src/svr-main.c` |
 | `KCP_DIR` | `kcp` | Checkout of KCP to build the link layer with; it must hold `ikcp.c` and `ikcp.h` |
 | `COBS_DIR` | `cobs-c` | Checkout of cobs-c to build the link layer with; it must hold `cobs.c` and `cobs.h` |
 
 ### Build Inputs
 
-- `toybox/`: submodule, pinned, from an unchanged mirror of [toybox's repository on Codeberg](https://codeberg.org/landley/toybox). `patches/toybox/` is applied in order to a copy.
+- `toybox/`: submodule, pinned, from the `jumpbox` branch of [a fork](https://github.com/innovate-invent/toybox/tree/jumpbox) of [toybox's repository on Codeberg](https://codeberg.org/landley/toybox). JumpBox's changes are the commits on top of the fork's `master`, which is Codeberg's, unchanged.
 - `cosmopolitan/`: submodule, a fork of Cosmopolitan's development branch with fixes for Windows, built by `make cosmocc`.
 - `dropbear/`: submodule, pinned to a Dropbear release. `patches/dropbear/` is applied in order to a copy, and `config/dropbear.h` is its build configuration.
 - `kcp/` and `cobs-c/`: submodules, pinned. With `link/`, the link layer for serial lines and file pairs, they are built into one object by `scripts/build-link.sh`.
