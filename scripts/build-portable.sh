@@ -30,6 +30,9 @@ fi
 # The process backend, for ps and its relatives where /proc is missing.
 /src/scripts/build-process.sh /tmp/process-obj
 export CFLAGS="$CFLAGS -I/src/process" LDFLAGS="$LDFLAGS /tmp/process-obj/process.o"
+# Network interfaces and addresses as ip asks for them, on every system.
+/src/scripts/build-netlink.sh /tmp/netlink-obj
+export CFLAGS="$CFLAGS -I/src/netlink" LDFLAGS="$LDFLAGS /tmp/netlink-obj/netlink.o"
 # What puts the file right after the start script had to convert it.
 mkdir /tmp/start-obj
 (cd /tmp/start-obj && cosmocc -Os -Wall -c /src/start/restore.c)

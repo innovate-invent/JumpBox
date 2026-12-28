@@ -35,6 +35,9 @@ t df "$T df / | tail -1 | awk '{print \$NF}'" /
 # toybox and coreutils hide different pseudo filesystems, so count only the
 # root filesystem's row rather than comparing the two listings.
 t df-all "$T df | awk '\$NF == \"/\"' | wc -l" 1
+# Network addresses, from the kernel; netlink.sh has the rest.
+t ip "$T ip addr show dev lo | grep -c ' 127.0.0.1/8 '" 1
+t ip-link "$T ip link show lo | grep -c 'link/loopback'" 1
 # Processes, from /proc on Linux.
 sleep 60 & S=$!
 t ps "$T ps -o pid= -p $S | tr -d ' '" $S

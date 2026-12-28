@@ -22,6 +22,14 @@ check df "$($T df / 2>&1 | tail -1 | awk '{print $NF}')" /
 check mount "$($T mount 2>&1 | awk '{print $1, $3, $5}' | sort)" "$(mount -p | awk '{print $1, $2, $3}' | sort)"
 check mount-refused "$($T mount -t ufs /dev/none /none 2>&1)" "mount: only for Linux: use this system's own command"
 echo a > xa; check cp-no-attributes "$($T cp --preserve=all xa xb 2>&1; cat xb)" a
+# Network interfaces and addresses, from the kernel's netlink.
+check ip-names "$($T ip -o link 2>&1 | awk '{sub(/:$/, "", $2); print $2}' | sort)" "$(ifconfig -l | tr ' ' '\n' | sort)"
+check ip-ipv4 "$($T ip -4 addr 2>&1 | awk '$1 == "inet" {sub(/\/.*/, "", $2); print $2}' | sort)" "$(ifconfig | awk '$1 == "inet" {print $2}' | sort)"
+check ip-ipv6 "$($T ip -6 addr 2>&1 | awk '$1 == "inet6" {print $2}' | sort)" "$(ifconfig | awk '$1 == "inet6" {sub(/%.*/, "", $2); print $2"/"$4}' | sort)"
+check ip-mtu "$($T ip link show lo0 2>&1 | awk 'NR == 1 {print $5}')" "$(ifconfig lo0 | awk 'NR == 1 {print $NF}')"
+check ip-type "$($T ip link show lo0 2>&1 | grep -c link/loopback)" 1
+check ip-route "$($T ip route 2>&1 | awk '$1 == "default" {print $3}')" "$(route -n get default 2>/dev/null | awk '$1 == "gateway:" {print $2}')"
+check ip-refused "$($T ip link set lo0 down 2>&1)" "ip: only for Linux: use this system's own command"
 # Processes, which JumpBox's process backend lists.
 mkdir "a directory"; cd "a directory" || exit
 /bin/sleep 300 & S=$!

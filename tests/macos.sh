@@ -78,6 +78,16 @@ check usb-missing "$($T agent -u 1209:0001 2>&1; echo $?)" "agent: 1209:0001: No
 1"
 check hid-missing "$($T agent -H 1209:0001 2>&1; echo $?)" "agent: 1209:0001: No such device
 1"
+# Network interfaces and addresses, which JumpBox's netlink answers give.
+check ip-names "$($T ip -o link 2>&1 | awk '{sub(/:$/, "", $2); print $2}' | sort)" "$(ifconfig -l | tr ' ' '\n' | sort)"
+check ip-ipv4 "$($T ip -4 addr 2>&1 | awk '$1 == "inet" {sub(/\/.*/, "", $2); print $2}' | sort)" "$(ifconfig | awk '$1 == "inet" {print $2}' | sort)"
+check ip-ipv6 "$($T ip -6 addr 2>&1 | awk '$1 == "inet6" {print $2}' | sort)" "$(ifconfig | awk '$1 == "inet6" {sub(/%.*/, "", $2); print $2"/"$4}' | sort)"
+check ip-loopback "$($T ip -4 addr show lo0 2>&1 | awk '$1 == "inet" {print $2}')" 127.0.0.1/8
+check ip-mtu "$($T ip link show lo0 2>&1 | awk 'NR == 1 {print $5}')" "$(ifconfig lo0 | awk 'NR == 1 {print $NF}')"
+check ip-hardware "$($T ip link show en0 2>&1 | awk '$1 == "link/ether" {print $2}')" "$(ifconfig en0 | awk '$1 == "ether" {print $2}')"
+check ip-statistics "$($T ip -s link show lo0 2>&1 | awk '/RX:/ {getline; print ($1 > 0)}')" 1
+check ip-refused "$($T ip link set lo0 down 2>&1)" "ip: only for Linux: use this system's own command"
+check ip-route-refused "$($T ip route 2>&1 | grep -c 'RTNETLINK answers: .*upported')" 1
 # Processes, which JumpBox's process backend lists on macOS.
 /bin/sleep 300 & S=$!
 check ps "$($T ps -o pid= -p $S 2>&1 | tr -d ' ')" $S

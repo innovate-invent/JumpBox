@@ -202,12 +202,13 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 
 - `make test`: quick checks of the built commands, and SSH sessions served by the agent over each channel, checked with OpenSSH's client. Serial lines are simulated, clean and noisy, by `tests/serial-line.py`, which joins two pseudo-terminals.
 - `tests/start.sh [APE [IMAGE [SHELL]]]` starts the file in Linux containers that lack tools, the C library or usable directories. It needs `podman` or `docker`, and is part of `make test`.
+- `tests/netlink.sh [APE]` runs `ip` on interfaces it creates, and compares JumpBox's own netlink answers with the Linux kernel's. It needs cosmocc and a network namespace of its own with `CAP_NET_ADMIN`, and is part of `make test`.
 - `make suites`: toybox's own test suites for 17 commands.
 - `make feasibility`: builds a probe of operating-system facilities and a trimmed Dropbear.
 - `make test-aarch64`: a few commands, and the SSH session checks, under qemu.
 - `tests/smoke.sh [APE]` runs the quick checks on Linux against any build.
 - `tests/ssh.sh [APE [LAUNCHER...]]` runs the SSH session checks on Linux or macOS against any build, started directly or through a launcher such as `qemu-aarch64 ape-aarch64.elf`.
-- `tests/freebsd.sh APE`, on a FreeBSD machine, compares the mounts and processes JumpBox lists with the system's own tools, and runs sessions with and without a terminal. Copy `process/` and `tests/` there too for the comparison with FreeBSD's headers.
+- `tests/freebsd.sh APE`, on a FreeBSD machine, compares the mounts, network addresses and processes JumpBox lists with the system's own tools, and runs sessions with and without a terminal. Copy `process/` and `tests/` there too for the comparison with FreeBSD's headers.
 - `tests/files-volume.sh [APE]` runs sessions over a file pair on a mounted FAT volume whose image `tests/volume-bridge.py` changes underneath, as a device would. It mounts the volume, so on Linux it needs root or `sudo`; it also runs on macOS. With `strace` installed it also checks the case where the cache can't be left out.
 - `tests/usb.sh [APE [VERSION]]` starts a small Linux machine under QEMU and runs sessions over a USB device that `tests/usb-device.py` plays through QEMU's USB redirection, alone and as one of several interfaces, with unplugging. It needs `/dev/kvm`, QEMU and a kernel with USB support. With `--hid` first, the device is a HID one, which also loses reports. The script can play the same devices for a Windows machine.
 - `tests/usb-gadget.sh [APE [VERSION]]` does the same with a real gadget in place of the script, on the kernel's `dummy_hcd` and FunctionFS modules, with the agent and `relay -s` in one machine; `--hid` uses the kernel's HID gadget instead.
@@ -221,6 +222,7 @@ The file's name must start with `jumpbox` or `toybox`, or name a command, since 
 - Windows needs version 8 or later.
 - `hostname` prints the machine's name but can't set it: Cosmopolitan provides no `sethostname()`.
 - `df` and `mount` list mounts on Linux, macOS, FreeBSD, OpenBSD and Windows (one per drive, as `/c`); NetBSD isn't supported. Mounting and unmounting (`mount DEVICE DIR`, `umount`) work only on Linux and are refused elsewhere; `UUID=` and `LABEL=` devices and image files need the machine's own `blkid` and `losetup`.
+- `ip` shows network interfaces and addresses (`ip addr`, `ip link`) on Linux, macOS, Windows and FreeBSD 13.2 or later. Routes (`ip route`) are shown on Linux and FreeBSD. Changing settings, and `ip rule` and `ip tunnel`, work only on Linux. OpenBSD and NetBSD aren't supported. On Windows an adapter's name is shortened to 15 bytes with `_` for spaces, which is the name to give `ip`; the full name is shown as its `alias`. macOS doesn't say whether a cable is connected, so an interface that is up has the state `UNKNOWN`.
 - `cp --preserve=xattr`, `mv` and `tar --selinux` keep extended attributes on Linux and macOS only.
 - `ps`, `pgrep`, `pkill`, `pidof` and `killall` work on Linux, macOS, Windows and FreeBSD; elsewhere they refuse. On macOS only root sees other users' command lines, sizes, CPU times and working directories (`pwdx`), and users other than the current one and the system's own accounts show as numbers. On Windows the command line needs Windows 8.1 or later, processes whose owner can't be read show `?` as their user, `killall` and `pkill` end processes outright, and `pwdx` refuses. Windows gives `id` no groups but the current user's own. `top` is Linux-only.
 

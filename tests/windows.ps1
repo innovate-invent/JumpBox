@@ -85,6 +85,17 @@ Check 'df' ((Timed 30 $T 'df') -match '(?m)^C:\s.*\s/c$') $true
 Check 'mount' ((Timed 30 $T 'mount') -match '(?m)^C: on /c type ') $true
 Check 'mount-refused' (Timed 30 $T 'mount -t ntfs C: /x') "mount: only for Linux: use this system's own command"
 Check 'umount-refused' (Timed 30 $T 'umount /x') "umount: only for Linux: use this system's own command"
+# Network adapters and addresses, which JumpBox's netlink answers give.
+$loopback = Get-NetIPAddress -IPAddress 127.0.0.1
+$ip = Timed 30 $T 'ip addr'
+$wanted = @(Get-NetIPAddress | Where-Object { $_.AddressState -eq 'Preferred' } | ForEach-Object { ($_.IPAddress -replace '%.*') + '/' + $_.PrefixLength })
+Check 'ip-addresses' (@($wanted | Where-Object { $ip -notmatch "(?m)^    inet6? $([regex]::Escape($_)) " }).Count) 0
+Check 'ip-loopback' ($ip -match "(?m)^$($loopback.InterfaceIndex): \S+: <\S*LOOPBACK\S*> ") $true
+Check 'ip-full-name' ($ip -match "(?m)^    alias $([regex]::Escape($loopback.InterfaceAlias))\r?$") $true
+$adapter = Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1
+Check 'ip-hardware' ($ip -match "(?m)^$($adapter.ifIndex): .*[\r\n]+    link/ether $($adapter.MacAddress.ToLower() -replace '-', ':')") $true
+Check 'ip-refused' (Timed 30 $T 'ip link set Ethernet down') "ip: only for Linux: use this system's own command"
+Check 'ip-route-refused' (Timed 30 $T 'ip route') 'ip: RTNETLINK answers: Not supported'
 # The current user's own group, as Windows has no group database here.
 Check 'id-group' ((Timed 30 $T 'id -gn').Trim()) $env:USERNAME
 Check 'id' ((Timed 30 $T 'id') -match '^uid=(\d+)\((.+)\) gid=\1\(\2\) groups=\1\(\2\)\s*$') $true

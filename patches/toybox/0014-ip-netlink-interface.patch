@@ -1,0 +1,926 @@
+Ask JumpBox's netlink interface instead of a socket in ip.
+
+netlink.h is the kernel's socket on Linux and FreeBSD, and answers
+requests for interfaces and addresses itself on macOS and Windows. Other
+settings are refused off Linux, whose requests other systems don't share.
+
+Faults fixed along the way:
+- Listing addresses waited forever when the end of the list came in the
+  same message as addresses, none of them wanted.
+- An interface whose other end is in another network namespace, as in
+  every container, ended the listing.
+- Output had NUL characters, and text left from an earlier address.
+- Routes were put together by printing a buffer into itself.
+- The state, one byte, was read as four; counters wrapped at 32 bits.
+- "up" listed the addresses of interfaces that are down, and "link show
+  dev NAME" was refused.
+
+--- a/toys/pending/ip.c
++++ b/toys/pending/ip.c
+@@ -24,9 +24,13 @@ config IP
+ 
+     where OBJECT := {address | link | route | rule | tunnel}
+     OPTIONS := { -f[amily] { inet | inet6 | link } | -o[neline] }
++
++    Only Linux can change settings or show rules and tunnels. macOS and
++    Windows show addresses and links.
+ */
+ #define FOR_ip
+ #include "toys.h"
++#include <cosmo.h>
+ #include <linux/netlink.h>
+ #include <linux/rtnetlink.h>
+ #include <linux/if_addr.h>
+@@ -35,6 +39,7 @@ config IP
+ #include <linux/if_tunnel.h>
+ #include <ifaddrs.h>
+ #include <fnmatch.h>
++#include "netlink.h"
+ 
+ // This is in <netinet/ip.h>, but glibc's conflicts with <linux/ip.h>.
+ #ifndef IP_DF
+@@ -43,7 +48,8 @@ config IP
+ 
+ GLOBALS(
+   char stats, singleline, flush, *filter_dev, gbuf[8192];
+-  int sockfd, connected, from_ok, route_cmd;
++  int connected, from_ok, route_cmd;
++  struct netlink *nl;
+   int8_t addressfamily, is_addr;
+ )
+ 
+@@ -56,14 +62,16 @@ static struct
+ {
+   int ifindex, scope, scopemask, up, to;
+   char *label, *addr;
++  struct linkdata *link; // to show before the first of its addresses
+ } addrinfo;
+ 
+ struct linkdata  {
+   struct linkdata *next, *prev;
+-  int flags, iface_idx, mtu, txqueuelen, parent,iface_type;
+-  char qdiscpline[IFNAMSIZ+1], state[IFNAMSIZ+1], type[IFNAMSIZ+1],
++  int flags, iface_idx, txqueuelen, parent, parent_elsewhere, iface_type;
++  unsigned mtu;
++  char *alias, qdiscpline[IFNAMSIZ+1], state[IFNAMSIZ+1], type[IFNAMSIZ+1],
+        iface[IFNAMSIZ+1], laddr[64], bcast[64];
+-  struct  rtnl_link_stats rt_stat;
++  struct rtnl_link_stats64 rt_stat;
+ }*linfo;
+ 
+ typedef int (*cmdobj)(char **argv);
+@@ -102,6 +110,7 @@ static struct arglist rtmtypes[] = { {"none", RTN_UNSPEC},
+ };
+ 
+ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **), char **);
++static int print_link_output(struct linkdata *link);
+ static int  ipaddr_print(struct linkdata *, int flg);
+ 
+ // extended route attribute metrics.
+@@ -125,6 +134,21 @@ static const char *mx_names[RTAX_MAX + 1] = {
+ // ===========================================================================
+ // Common Code for IP Options (like: addr, link, route etc.)
+ // ===========================================================================
++// Other systems' settings differ too much for Linux's requests.
++static void linux_only(void)
++{
++  if (!IsLinux()) error_exit("only for Linux: use this system's own command");
++}
++
++static struct netlink *xnetlink_open(void)
++{
++  struct netlink *nl = netlink_open();
++
++  if (!nl) perror_exit("netlink");
++
++  return nl;
++}
++
+ static int substring_to_idx(char *str, struct arglist *list)
+ {
+   struct arglist *alist;
+@@ -175,7 +199,7 @@ static void send_nlmesg(int type, int flags, int family,
+     buf = &req;
+     blen = sizeof(req);
+   }
+-  if (send(TT.sockfd , (void*)buf, blen, 0) < 0)
++  if (netlink_send(TT.nl, buf, blen) < 0)
+     perror_exit("Unable to send data on socket.");
+ }
+ 
+@@ -501,20 +525,12 @@ static void add_string_to_rtattr(struct nlmsghdr *n, int maxlen,
+ 
+ static uint32_t get_ifaceindex(char *name, int ext)
+ {
+-  struct if_nameindex *if_ni, *i;
+-  int index = -1;
++  int index = if_nametoindex(name);
+ 
+-  if_ni = if_nameindex();
+-  if (!if_ni) perror_exit("if_nameindex");
++  if (index) return index;
++  if (ext) error_exit("can't find device '%s'", name);
+ 
+-  for (i = if_ni; i->if_index && i->if_name; i++)
+-    if (!strcmp(name, i->if_name)) {
+-      index = i->if_index;
+-      break;
+-    }
+-  if_freenameindex(if_ni);
+-  if (index == -1 && ext) perror_exit("can't find device '%s'", name);
+-  return index;
++  return -1;
+ }
+ 
+ static void fill_hwaddr(char *arg, int len, unsigned char *address)
+@@ -797,29 +813,29 @@ static int link_set(char **argv)
+   return 0;
+ }
+ 
+-static void print_stats(struct  rtnl_link_stats *rtstat)
++static void print_stats(struct rtnl_link_stats64 *rtstat)
+ {
+   char *line_feed = (!TT.singleline ? "\n    " : " ");
+ 
+   if (TT.stats > 0) {
+     xprintf("    RX: bytes  packets  errors  "
+-        "dropped  overrun  mcast%s%-10u %-8u %-7u %-8u %-8u %-8u\n",
++        "dropped  overrun  mcast%s%-10lu %-8lu %-7lu %-8lu %-8lu %-8lu\n",
+         line_feed, rtstat->rx_bytes, rtstat->rx_packets, rtstat->rx_errors,
+         rtstat->rx_dropped, rtstat->rx_over_errors, rtstat->multicast);
+     if (TT.stats > 1) {
+       xprintf("    RX: errors  length  crc  "
+-          "frame  fifo  missed%s%-10u %-8u %-7u %-8u %-8u %-8u\n",
++          "frame  fifo  missed%s%-10lu %-8lu %-7lu %-8lu %-8lu %-8lu\n",
+           line_feed, rtstat->rx_errors, rtstat->rx_length_errors,
+           rtstat->rx_crc_errors, rtstat->rx_frame_errors,
+           rtstat->rx_fifo_errors, rtstat->rx_missed_errors);
+     }
+     xprintf("    TX: bytes  packets  errors  "
+-        "dropped  carrier  collsns%s%-10u %-8u %-7u %-8u %-8u %-8u\n",
++        "dropped  carrier  collsns%s%-10lu %-8lu %-7lu %-8lu %-8lu %-8lu\n",
+         line_feed, rtstat->tx_bytes, rtstat->tx_packets, rtstat->tx_errors,
+         rtstat->tx_dropped, rtstat->tx_carrier_errors, rtstat->collisions);
+     if (TT.stats > 1) {
+       xprintf("    TX: errors  aborted  fifo  window  "
+-          "heartbeat%s%-10u %-8u %-7u %-8u %-8u\n",
++          "heartbeat%s%-10lu %-8lu %-7lu %-8lu %-8lu\n",
+           line_feed, rtstat->tx_errors, rtstat->tx_aborted_errors,
+           rtstat->tx_fifo_errors, rtstat->tx_window_errors,
+           rtstat->tx_heartbeat_errors);
+@@ -829,7 +845,7 @@ static void print_stats(struct  rtnl_link_stats *rtstat)
+ 
+ static int print_link_output(struct linkdata *link)
+ {
+-  char *line_feed = " ", *flags,*peer = "brd";
++  char *line_feed = " ", *flags, *peer = "brd", name[2*IF_NAMESIZE+16];
+   struct arglist iface_flags[] = {{"",0},{"UP", IFF_UP},
+     {"BROADCAST", IFF_BROADCAST}, {"DEBUG", IFF_DEBUG},
+     {"LOOPBACK", IFF_LOOPBACK}, {"POINTOPOINT", IFF_POINTOPOINT},
+@@ -841,42 +857,31 @@ static int print_link_output(struct linkdata *link)
+     {"LOWER_UP", IFF_LOWER_UP}, {"DORMANT", IFF_DORMANT},
+     {"ECHO", IFF_ECHO}, {NULL,-1}};
+ 
+-  if (link->parent != -1) {
+-    int fd = 0;
+-    struct ifreq req;
+-
+-    memset(&req, 0, sizeof(req));
+-    if_indextoname( link->parent,req.ifr_ifrn.ifrn_name);
+-    fd = xsocket(AF_INET, SOCK_DGRAM, 0);
+-    if (ioctl(fd, SIOCGIFTXQLEN, &req)) perror("");
+-    else link->txqueuelen = req.ifr_ifru.ifru_ivalue;
+-    xclose(fd);
+-  }
+-
+-  if (TT.is_addr && addrinfo.label && fnmatch(addrinfo.label, link->iface, 0))
+-    return 0;
+-
+-
+   if (!(flags = get_flag_string(iface_flags, link->flags, 1)))
+     error_exit("Invalid data.");
+   if (!TT.singleline) line_feed="\n    ";
++  strcpy(name, link->iface);
+   if (link->parent != -1) {
+-    char iface[IF_NAMESIZE];
++    char parent[IF_NAMESIZE], *end = name+strlen(name);
+ 
+-    if (!if_indextoname(link->parent, iface)) perror_exit(NULL);
+-    sprintf(toybuf,"%s@%s", link->iface, iface);
++    if (!link->parent) strcpy(end, "@NONE");
++    // The other end of a container's interface is in another namespace.
++    else if (link->parent_elsewhere || !if_indextoname(link->parent, parent))
++      sprintf(end, "@if%d", link->parent);
++    else sprintf(end, "@%s", parent);
+   }
+   if (link->flags & IFF_POINTOPOINT) peer = "peer";
+-  if (TT.is_addr && TT.singleline && TT.addressfamily)
+-    xprintf("%d: %s", link->iface_idx,
+-        ((link->parent == -1) ? link->iface : toybuf));
+-  else xprintf("%d: %s: <%s> mtu %d qdisc %s state %s qlen %d",
+-      link->iface_idx, ((link->parent == -1) ? link->iface : toybuf), flags,
+-      link->mtu, link->qdiscpline, link->state, link->txqueuelen);
++  xprintf("%d: %s: <%s> mtu %u", link->iface_idx, name, flags, link->mtu);
++  if (*link->qdiscpline) xprintf(" qdisc %s", link->qdiscpline);
++  xprintf(" state %s", link->state);
++  if (link->txqueuelen != -1) xprintf(" qlen %d", link->txqueuelen);
+ 
+-  if (!TT.addressfamily || TT.addressfamily == AF_PACKET)
+-    xprintf("%slink/%s %s %s %s",
+-        line_feed, link->type, link->laddr, peer ,link->bcast);
++  if (!TT.addressfamily || TT.addressfamily == AF_PACKET) {
++    xprintf("%slink/%s", line_feed, link->type);
++    if (*link->laddr) xprintf(" %s", link->laddr);
++    if (*link->bcast) xprintf(" %s %s", peer, link->bcast);
++    if (link->alias) xprintf("%salias %s", line_feed, link->alias);
++  }
+ 
+   xputc('\n');
+ 
+@@ -888,11 +893,14 @@ static int print_link_output(struct linkdata *link)
+   return 0;
+ }
+ 
+-static void fill_address(void *p, char *ip)
++// Write a hardware address to str, of size bytes.
++static void fill_address(struct rtattr *attr, char *str, int size)
+ {
+-  unsigned char *ptr = (unsigned char*)p;
+-  snprintf(ip, 64, " %02x:%02x:%02x:%02x:%02x:%02x",
+-      ptr[0], ptr[1], ptr[2], ptr[3], ptr[4], ptr[5]);
++  unsigned char *bytes = RTA_DATA(attr);
++  int i, len = RTA_PAYLOAD(attr);
++
++  for (i = 0; i<len && 3*(i+1)<=size; i++)
++    sprintf(str+3*i-!!i, ":%02x"+!i, bytes[i]);
+ }
+ 
+ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+@@ -914,9 +922,11 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+     {NULL,-1}};
+   char *lname = get_flag_string(hwtypes, iface->ifi_type, 0);
+ 
+-  link->next = link->prev = 0;
++  memset(link, 0, sizeof(*link));
++  link->txqueuelen = -1;
++  strcpy(link->state, "UNKNOWN");
+   link->iface_type = iface->ifi_type;
+-  if (!lname) error_exit("Invalid link.");
++  if (!lname) lname = xmprintf("[%d]", iface->ifi_type);
+   xstrncpy(link->type, lname, IFNAMSIZ);
+   free(lname);
+   link->iface_idx = iface->ifi_index;
+@@ -933,14 +943,14 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+             iface->ifi_type == ARPHRD_SIT ||
+             iface->ifi_type == ARPHRD_IPGRE)
+           inet_ntop(AF_INET, RTA_DATA(attr), link->laddr, 64);
+-        else fill_address(RTA_DATA(attr), link->laddr);
++        else fill_address(attr, link->laddr, sizeof(link->laddr));
+         break;
+       case IFLA_BROADCAST:
+         if (iface->ifi_type== ARPHRD_TUNNEL ||
+             iface->ifi_type == ARPHRD_SIT ||
+             iface->ifi_type == ARPHRD_IPGRE)
+           inet_ntop(AF_INET, RTA_DATA(attr), link->bcast, 64);
+-        else  fill_address(RTA_DATA(attr), link->bcast);
++        else  fill_address(attr, link->bcast, sizeof(link->bcast));
+         break;
+       case IFLA_MTU:
+         link->mtu = *((int*)(RTA_DATA(attr)));
+@@ -948,8 +958,16 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+       case IFLA_QDISC:
+         snprintf(link->qdiscpline, IFNAMSIZ, "%s", (char *) RTA_DATA(attr));
+         break;
+-      case IFLA_STATS  :
+-        link->rt_stat = *((struct rtnl_link_stats*) RTA_DATA(attr));
++      case IFLA_STATS64:
++        // Attributes are only aligned to four bytes.
++        memcpy(&link->rt_stat, RTA_DATA(attr),
++          minof(RTA_PAYLOAD(attr), sizeof(link->rt_stat)));
++        break;
++      case IFLA_IFALIAS:
++        link->alias = xstrdup(RTA_DATA(attr));
++        break;
++      case IFLA_LINK_NETNSID:
++        link->parent_elsewhere = 1;
+         break;
+       case IFLA_LINK:
+         link->parent = *((int*)(RTA_DATA(attr)));
+@@ -962,7 +980,7 @@ static int get_link_info(struct nlmsghdr* h,struct linkdata* link,char **argv)
+           struct arglist flags[]={{"UNKNOWN", 0}, {"NOTPRESENT", 1},
+             {"DOWN", 2}, {"LOWERLAYERDOWN", 3}, {"TESTING", 4},
+             {"DORMANT", 5}, {"UP", 6}, {NULL, -1}};
+-          if (!(lname = get_flag_string(flags, *((int*)(RTA_DATA(attr))), 0)))
++          if (!(lname = get_flag_string(flags, *(char *)RTA_DATA(attr), 0)))
+             error_exit("Invalid state.");
+           xstrncpy(link->state, lname,IFNAMSIZ);
+           free(lname);
+@@ -998,6 +1016,7 @@ static int link_show(char **argv)
+   } request;
+   uint32_t index = 0;
+ 
++  if (*argv && !strcmp(*argv, "dev") && !*++argv) help_exit(0);
+   if (*argv && strcasecmp("up",*argv)) index = get_ifaceindex(*argv, 1);
+   memset(&request, 0, sizeof(request));
+   request.mhdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg));
+@@ -1021,6 +1040,7 @@ static int iplink(char **argv)
+   if (!*argv) idx = 2;
+   else if ((idx = substring_to_idx(*argv++, cmd_objectlist)) == -1)
+     help_exit(0);
++  if (idx != 2) linux_only();
+   ipcmd = cmdobjlist[idx];
+   return ipcmd(argv);
+ }
+@@ -1034,10 +1054,11 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+   struct rtattr *rta, *rta_tb[IFA_MAX+1] = {0,};
+   char *family = toybuf, *scope = toybuf+256, *label = toybuf+512,
+        *brd = toybuf+768, *peer = toybuf+1024, *any = toybuf+1280,
+-       lbuf[INET6_ADDRSTRLEN] = {0,}, lbuf_ifa[INET6_ADDRSTRLEN] = {0,};
++       *feed = TT.singleline ? "\\" : "\n", lbuf[INET6_ADDRSTRLEN] = {0,}, lbuf_ifa[INET6_ADDRSTRLEN] = {0,};
+   struct ifaddrmsg *ifa = NLMSG_DATA(h);
+   int len;
+ 
++  *label = *brd = *peer = *any = 0;
+   if ((len = h->nlmsg_len - NLMSG_LENGTH(sizeof(*ifa))) < 0) {
+     error_msg("wrong nlmsg len %d", len);
+     return 0;
+@@ -1057,6 +1078,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+     label[255] = '\0';
+     if (addrinfo.label && fnmatch(addrinfo.label, label, 0))
+       return 0;
++  } else if (addrinfo.label) return 0;
++
++  if (addrinfo.to && rta_tb[IFA_LOCAL]) {
++    if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_LOCAL]), lbuf,
++          sizeof(lbuf))) perror_exit("inet");
++    if (strcmp(addrinfo.addr, lbuf)) return 0;
+   }
+ 
+   if (TT.flush) {
+@@ -1068,6 +1095,12 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+     }
+   }
+ 
++  // This is the first address shown for the interface.
++  if (addrinfo.link) {
++    if (!TT.singleline) print_link_output(addrinfo.link);
++    addrinfo.link = 0;
++  }
++
+   if (h->nlmsg_type == RTM_DELADDR) printf("Deleted ");
+ 
+   if (TT.singleline) {
+@@ -1075,7 +1108,7 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+     printf("%u: %s",ifa->ifa_index, lbuf);
+   }
+ 
+-  sprintf(scope, " scope %s ", namefromRPDB(ifa->ifa_scope, RPDB_rtscopes));
++  sprintf(scope, " scope %s", namefromRPDB(ifa->ifa_scope, RPDB_rtscopes));
+ 
+   if (ifa->ifa_family == AF_INET) strcpy(family, "    inet ");
+   else if (ifa->ifa_family == AF_INET6) strcpy(family, "    inet6 ");
+@@ -1085,25 +1118,22 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+     if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_LOCAL]),
+           lbuf, sizeof(lbuf))) perror_exit("inet");
+ 
+-    sprintf(family+strlen(family), lbuf, strlen(lbuf));
++    strcat(family, lbuf);
+     if (!rta_tb[IFA_ADDRESS] || !memcmp(RTA_DATA(rta_tb[IFA_ADDRESS]),
+-          RTA_DATA(rta_tb[IFA_LOCAL]), 4))
+-      sprintf(family+strlen(family), "/%d ", ifa->ifa_prefixlen);
++          RTA_DATA(rta_tb[IFA_LOCAL]), RTA_PAYLOAD(rta_tb[IFA_LOCAL])))
++      sprintf(family+strlen(family), "/%d", ifa->ifa_prefixlen);
+     else {
+       if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_ADDRESS]),
+             lbuf_ifa, sizeof(lbuf_ifa))) perror_exit("inet");
+-      sprintf(peer, " peer %s/%d ", lbuf_ifa, ifa->ifa_prefixlen);
++      sprintf(peer, " peer %s/%d", lbuf_ifa, ifa->ifa_prefixlen);
+     }
+   }
+ 
+-  if (addrinfo.to && strcmp(addrinfo.addr, lbuf))
+-    return 0;
+-
+   if (rta_tb[IFA_BROADCAST]) {
+     if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_BROADCAST]),
+           lbuf, sizeof(lbuf))) perror_exit("inet");
+     sprintf(brd, " brd %s", lbuf);
+-  }else brd = "";
++  }
+ 
+   if (rta_tb[IFA_ANYCAST]) {
+     if (!inet_ntop(ifa->ifa_family, RTA_DATA(rta_tb[IFA_ANYCAST]),
+@@ -1111,23 +1141,21 @@ static int print_addrinfo(struct nlmsghdr *h, int flag_l)
+     sprintf(any, " any %s", lbuf);
+   }
+ 
+-  if (ifa->ifa_family == AF_INET)
+-    printf("%s%s%s%s%s %c", family, brd, peer, scope, label,
+-        (TT.singleline? '\0' : '\n'));
+-  else printf("%s%s %c", family, scope, (TT.singleline? '\0' : '\n'));
+-  if (TT.singleline && (ifa->ifa_family == AF_INET)) xputc('\n');
++  printf("%s%s%s%s%s%s%s", family, peer, brd, any, scope, " "+!*label,
++      label);
+ 
+   if (rta_tb[IFA_CACHEINFO]) {
+     struct ifa_cacheinfo *ci = RTA_DATA(rta_tb[IFA_CACHEINFO]);
+ 
+-    printf("%c      valid_lft ", (TT.singleline? '\\' : '\0'));
++    printf("%s       valid_lft ", feed);
+     if (ci->ifa_valid ==  0xFFFFFFFFU) printf("forever");
+     else printf("%usec", ci->ifa_valid);
+     printf(" preferred_lft ");
+     if (ci->ifa_prefered ==  0xFFFFFFFFU) printf("forever");
+-    else printf("%dsec", ci->ifa_prefered);
+-    xputc('\n');
++    else printf("%usec", ci->ifa_prefered);
+   }
++  xputc('\n');
++
+   return 0;
+ }
+ 
+@@ -1151,7 +1179,7 @@ static int ipaddrupdate(char **argv)
+   } req;
+   typedef struct {
+     int family, bytelen, bitlen;
+-    __u32  data[8];
++    uint32_t  data[8];
+   } option_data;
+   option_data local;
+ 
+@@ -1289,7 +1317,7 @@ static int ipaddrupdate(char **argv)
+   req.ifadd.ifa_index = get_ifaceindex(dev, 1);
+ 
+   send_nlmesg(RTM_NEWADDR, 0, AF_UNSPEC, (void *)&req, req.nlm.nlmsg_len);
+-  length = recv(TT.sockfd, reply, sizeof(reply), 0);
++  length = netlink_recv(TT.nl, reply, sizeof(reply));
+   addr_ptr = (struct nlmsghdr *) reply;
+   for (; NLMSG_OK(addr_ptr, length); addr_ptr = NLMSG_NEXT(addr_ptr, length)) {
+     if (addr_ptr->nlmsg_type == NLMSG_DONE)
+@@ -1312,7 +1340,8 @@ static int ipaddr_listflush(char **argv)
+   struct arglist cmd_objectlist[] = {{"to", 0}, {"scope", 1}, {"up", 2},
+     {"label", 3}, {"dev", 4}, {NULL, -1}};
+ 
+-  TT.flush = *argv[-1] == 'f' ? 1 : 0;
++  TT.flush = argv[-1] && *argv[-1] == 'f';
++  if (TT.flush) linux_only();
+   memset(&addrinfo, 0, sizeof(addrinfo));
+ 
+   if (TT.flush) {
+@@ -1390,115 +1419,43 @@ static int ipaddr_listflush(char **argv)
+     if (TT.filter_dev && strcmp(TT.filter_dev, temp))
+       continue;
+     found = 1;
+-    if (TT.flush && addrinfo.label) ipaddr_print( tmp, 0);
+-    if (addrinfo.up && !(tmp->flags & IFF_UP)){
+-      ipaddr_print(tmp, 0);
+-      continue;
+-    }
+-    if (addrinfo.label){
+-      if ( fnmatch(addrinfo.label, temp, 0)) {
+-        ipaddr_print(tmp, 1);
+-        continue;
+-      }
+-    }
+-    if (!TT.addressfamily && ! TT.flush ) print_link_output(tmp);
+-
+-    ipaddr_print(tmp, 0);
++    if (!addrinfo.up || (tmp->flags & IFF_UP)) ipaddr_print(tmp, 0);
++    free(tmp->alias);
+     free(tmp);
+   }
+   if (TT.filter_dev && !found)
+-    error_exit("Device \"%s\" doesn't exist. \n", TT.filter_dev);
++    error_exit("can't find device '%s'", TT.filter_dev);
+   return 0;
+ }
+ 
+-static int ipaddr_print( struct linkdata *link, int flag_l)
++static int display_address_info(struct nlmsghdr *mhdr, char **argv)
+ {
+-  struct nlmsghdr *addr_ptr;
+-  int ip_match = 0;
++  struct ifaddrmsg *ifa = NLMSG_DATA(mhdr);
+ 
+-  addrinfo.ifindex = link->iface_idx;
+-  send_nlmesg(RTM_GETADDR, NLM_F_ROOT|NLM_F_MATCH|NLM_F_REQUEST,
+-      AF_UNSPEC, NULL, 0);
+-  if (TT.addressfamily == AF_PACKET) print_link_output(link);
++  if (mhdr->nlmsg_type != RTM_NEWADDR) return 0;
++  if (TT.addressfamily && TT.addressfamily != ifa->ifa_family) return 0;
+ 
+-  if (addrinfo.label){
+-    char *col = strchr(addrinfo.label, ':');
+-    if (!col && (fnmatch(addrinfo.label, &link->iface[0], 0)))
+-      return 0;
+-  }
++  return print_addrinfo(mhdr, 0);
++}
+ 
+-  while (1){
+-    int len = recv(TT.sockfd, TT.gbuf, sizeof(TT.gbuf), 0);
+-    addr_ptr = (struct nlmsghdr *)TT.gbuf;
+-    struct ifaddrmsg *addressInfo = NLMSG_DATA(addr_ptr);
+-    char lbuf[INET6_ADDRSTRLEN];
+-    struct rtattr *rta, *rta_tb[IFA_MAX+1] = {0,};
+-
+-    int len1 = addr_ptr->nlmsg_len - NLMSG_LENGTH(sizeof(*addressInfo));
+-    if (len1 > 0) {
+-      for (; NLMSG_OK(addr_ptr, len); addr_ptr = NLMSG_NEXT(addr_ptr, len)) {
+-        addressInfo = NLMSG_DATA(addr_ptr);
+-        if (TT.addressfamily && TT.addressfamily != addressInfo->ifa_family)
+-          continue;
+-        if (addrinfo.ifindex && addrinfo.ifindex != addressInfo->ifa_index)
+-          continue;
+-
+-        if (addrinfo.to) {
+-          memset(rta_tb, 0, sizeof(rta_tb));
+-          int rt_len = IFA_PAYLOAD(addr_ptr);
+-          for (rta = IFA_RTA(addressInfo); RTA_OK(rta, rt_len); rta=RTA_NEXT(rta, rt_len)) {
+-            if (rta->rta_type <= IFA_MAX) rta_tb[rta->rta_type] = rta;
+-          }
+-          if (!rta_tb[IFA_LOCAL]) rta_tb[IFA_LOCAL] = rta_tb[IFA_ADDRESS];
+-          if (rta_tb[IFA_LOCAL]) {
+-            if (!inet_ntop(TT.addressfamily, RTA_DATA(rta_tb[IFA_LOCAL]),
+-                  lbuf, sizeof(lbuf))) perror_exit("inet");
+-            if (strcmp(addrinfo.addr, lbuf))
+-              continue;
+-            ip_match=1;
+-          }
+-          if (!ip_match)
+-            continue;
+-        }
++static int ipaddr_print(struct linkdata *link, int flag_l)
++{
++  // An interface is left out when none of its addresses is wanted.
++  int filtered = TT.addressfamily || addrinfo.label || addrinfo.to
++    || addrinfo.scope != -1;
+ 
+-        if (!TT.flush){
+-          if (addrinfo.scope != -1 && TT.addressfamily && TT.addressfamily ==
+-              addressInfo->ifa_family &&
+-              (addrinfo.ifindex == addressInfo->ifa_index)) {
+-            if ((addrinfo.scope ^ addressInfo->ifa_scope) & addrinfo.scopemask)
+-              continue;
+-            else if (addrinfo.up && (link->flags & IFF_UP))
+-              print_link_output(link);
+-            else if (!addrinfo.up) print_link_output(link);
+-          }
+-          if (TT.addressfamily &&
+-              (addrinfo.ifindex == addressInfo->ifa_index) &&
+-              (addrinfo.scope == -1)){
+-            if (addrinfo.up && (link->flags & IFF_UP))
+-              print_link_output(link);
+-            else if (!addrinfo.up) print_link_output(link);
+-          }
+-        }
++  if (TT.addressfamily == AF_PACKET) return print_link_output(link);
+ 
+-        for (; NLMSG_OK(addr_ptr, len); addr_ptr = NLMSG_NEXT(addr_ptr, len)) {
+-          if (addr_ptr->nlmsg_type == RTM_NEWADDR)
+-            print_addrinfo(addr_ptr, flag_l);
+-          if ((addr_ptr->nlmsg_type == NLMSG_DONE) ||
+-              (addr_ptr->nlmsg_type == NLMSG_ERROR) ||
+-              (TT.flush && addrinfo.to))
+-            goto ret_stop;
+-        }
+-        if ((addr_ptr->nlmsg_type == NLMSG_DONE) ||
+-            (addr_ptr->nlmsg_type == NLMSG_ERROR))
+-          break;
+-      }
+-    }
+-    else
+-      return 0;
++  addrinfo.ifindex = link->iface_idx;
++  addrinfo.link = 0;
++  if (!TT.flush) {
++    if (filtered) addrinfo.link = link;
++    else print_link_output(link);
+   }
++  send_nlmesg(RTM_GETADDR, NLM_F_ROOT|NLM_F_MATCH|NLM_F_REQUEST,
++      AF_UNSPEC, NULL, 0);
+ 
+-ret_stop:
+-  return 0;
++  return filter_nlmesg(display_address_info, 0);
+ }
+ 
+ static int ipaddr(char **argv)
+@@ -1512,6 +1469,7 @@ static int ipaddr(char **argv)
+   if (!*argv) idx = 1;
+   else if ((idx = substring_to_idx(*argv++, cmd_objectlist)) == -1)
+     help_exit(0);
++  if (!idx) linux_only();
+ 
+   ipcmd = cmdobjlist[idx];
+   return ipcmd(argv);
+@@ -1542,6 +1500,19 @@ static void show_iproute_help(void)
+        "	ROUTE := [TYPE] PREFIX [proto RTPROTO] [metric METRIC]");
+ }
+ 
++// Size of the line a route is put together in.
++#define ROUTE_LEN 1024
++
++static void route_append(char *out, char *format, ...)
++{
++  int len = strlen(out);
++  va_list args;
++
++  va_start(args, format);
++  vsnprintf(out+len, ROUTE_LEN-len, format, args);
++  va_end(args);
++}
++
+ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+ {
+   int32_t tvar = RTA_PAYLOAD(mxattr);
+@@ -1568,12 +1539,12 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+       continue;
+ 
+     if (i < sizeof(mx_names)/sizeof(char *) && mx_names[i])
+-      sprintf(out, "%s%s ", out, mx_names[i]);
++      route_append(out, "%s ", mx_names[i]);
+     else
+-      sprintf(out, "%smetric %d ", out, i);
++      route_append(out, "metric %d ", i);
+ 
+     if (mxlock & (1<<i))
+-      sprintf(out, "%slock ", out);
++      route_append(out, "lock ");
+ 
+     switch (i) {
+       case RTAX_RTT:
+@@ -1585,17 +1556,17 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+           val /= 4;
+ 
+         if (val >= 1000)
+-          sprintf(out, "%s%gs ", out, val / 1e3);
++          route_append(out, "%gs ", val / 1e3);
+         else
+-          sprintf(out, "%s%ums ", out, val);
++          route_append(out, "%ums ", val);
+         break;
+ 
+       case RTAX_CC_ALGO:
+-        sprintf(out, "%scongestion %s ", out, (const char*)RTA_DATA(mxrta[i]));
++        route_append(out, "congestion %s ", (const char*)RTA_DATA(mxrta[i]));
+         break;
+ 
+       default:
+-        sprintf(out, "%s%u ", out, val);
++        route_append(out, "%u ", val);
+         break;
+     }
+   }
+@@ -1603,7 +1574,7 @@ static void print_rta_metrics(char* out, const struct rtattr *mxattr)
+ 
+ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+ {
+-  char *inetval = NULL, out[1024] = {0};
++  char *inetval = NULL, out[ROUTE_LEN] = {0};
+   struct rtmsg *msg = NLMSG_DATA(mhdr);
+   struct rtattr *rta, *attr[RTA_MAX+1] = {0,};
+   int32_t tvar, msglen = mhdr->nlmsg_len - NLMSG_LENGTH(sizeof(struct rtmsg));
+@@ -1645,7 +1616,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+     if (rta->rta_type <= RTA_MAX) attr[rta->rta_type] = rta;
+ 
+   if (msg->rtm_type != RTN_UNICAST)
+-    sprintf(out,"%s%s ", out,rtmtype_idx2str(msg->rtm_type));
++    route_append(out, "%s ",rtmtype_idx2str(msg->rtm_type));
+   if (attr[RTA_DST]) {
+     inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_DST]),
+         toybuf, sizeof(toybuf));
+@@ -1655,10 +1626,10 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+     if (gfilter.mdst.family &&
+         memcmp(RTA_DATA(attr[RTA_DST]), &gfilter.mdst.addr, gfilter.mdst.len))
+       return 0;
+-    sprintf(out,"%s%s",out,inetval);
++    if (msg->rtm_dst_len) route_append(out, "%s", inetval);
+   }
+-  if (msg->rtm_dst_len) sprintf(out,"%s/%d ", out,msg->rtm_dst_len);
+-  else sprintf(out,"%s%s",out,"default ");
++  if (msg->rtm_dst_len) route_append(out, "/%d ",msg->rtm_dst_len);
++  else route_append(out, "%s","default ");
+ 
+   if (attr[RTA_SRC]) {
+     inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_SRC]),
+@@ -1669,14 +1640,14 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+     if (gfilter.msrc.family &&
+         memcmp(RTA_DATA(attr[RTA_SRC]), &gfilter.msrc.addr, gfilter.msrc.len))
+       return 0;
+-    sprintf(out, "%s from %s", out, inetval);
++    route_append(out, " from %s", inetval);
+   }
+-  if (msg->rtm_src_len) sprintf(out, "%s/%d ", out, msg->rtm_src_len);
++  if (msg->rtm_src_len) route_append(out, "/%d ", msg->rtm_src_len);
+ 
+   if (attr[RTA_GATEWAY]) {
+     inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_GATEWAY]),
+         toybuf, sizeof(toybuf));
+-    sprintf(out, "%s via %s ", out, inetval);
++    route_append(out, " via %s ", inetval);
+   }
+   if (gfilter.rvia.family) {
+     char tmp[256];
+@@ -1690,23 +1661,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+   if (attr[RTA_OIF]) {
+     if (gfilter.odev !=0 && gfilter.odev != *(int*)RTA_DATA(attr[RTA_OIF]))
+       return 0;
+-    sprintf(out, "%s dev %s ", out,
++    route_append(out, " dev %s ",
+         if_indextoname(*(int*)RTA_DATA(attr[RTA_OIF]), toybuf));
+   }
+ 
+   if (attr[RTA_PREFSRC] && hlen) {
+     inetval = (char *)inet_ntop(msg->rtm_family, RTA_DATA(attr[RTA_PREFSRC]),
+         toybuf, sizeof(toybuf));
+-    sprintf(out, "%s src %s ", out, inetval);
++    route_append(out, " src %s ", inetval);
+   }
+   if (attr[RTA_PRIORITY])
+-    sprintf(out, "%s metric %d ", out, *(uint32_t*)RTA_DATA(attr[RTA_PRIORITY]));
++    route_append(out, " metric %d ", *(uint32_t*)RTA_DATA(attr[RTA_PRIORITY]));
+   if (msg->rtm_family == AF_INET6) {
+     struct rta_cacheinfo *ci = NULL;
+     if (attr[RTA_CACHEINFO]) ci = RTA_DATA(attr[RTA_CACHEINFO]);
+     if ((msg->rtm_flags & RTM_F_CLONED) || (ci && ci->rta_expires)) {
+-      if (msg->rtm_flags & RTM_F_CLONED) sprintf(out, "%s%s    cache ",
+-          out, (!TT.singleline ? "\n" : " "));
++      if (msg->rtm_flags & RTM_F_CLONED) route_append(out, "%s    cache ", (!TT.singleline ? "\n" : " "));
+       if (ci && ci->rta_expires) {
+         int hz = 0;
+         FILE *fp = xfopen("/proc/net/psched","r");
+@@ -1720,15 +1690,15 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+           fclose(fp);
+         }
+         if (!hz) hz = sysconf(_SC_CLK_TCK);
+-        sprintf(out, "%s expires %dsec", out, ci->rta_expires /hz);
++        route_append(out, " expires %dsec", ci->rta_expires /hz);
+       }
+-      if (ci && ci->rta_error) sprintf(out, "%s error %d", out, ci->rta_error);
++      if (ci && ci->rta_error) route_append(out, " error %d", ci->rta_error);
+     }
+     else if (ci && ci->rta_error)
+-      sprintf(out, "%s error %d", out, ci->rta_error);
++      route_append(out, " error %d", ci->rta_error);
+   }
+   if (attr[RTA_IIF] && !gfilter.idev)
+-    sprintf(out, "%s iif %s", out,
++    route_append(out, " iif %s",
+         if_indextoname(*(int*)RTA_DATA(attr[RTA_IIF]), toybuf));
+ 
+   if (attr[RTA_METRICS])
+@@ -1738,7 +1708,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+     memcpy(toybuf, (void*)mhdr,mhdr->nlmsg_len);
+ 
+   if (TT.flush) {
+-    int sockfd = 0;
++    struct netlink *nl;
+     struct nlmsghdr* mhdr = (struct nlmsghdr*)toybuf;
+     struct rtmsg *msg = NLMSG_DATA(mhdr);
+     int tvar, msglen = mhdr->nlmsg_len - NLMSG_LENGTH(sizeof(struct rtmsg));
+@@ -1758,22 +1728,22 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+     mhdr->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+     mhdr->nlmsg_type  = RTM_DELROUTE;
+     mhdr->nlmsg_pid = 0;
+-    sockfd = xsocket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+-    if (send(sockfd , (void*)mhdr, mhdr->nlmsg_len, 0) < 0)
++    nl = xnetlink_open();
++    if (netlink_send(nl, mhdr, mhdr->nlmsg_len) < 0)
+       perror_exit("Unable to send data on socket.");
+ 
+     while (1) {
+       struct nlmsghdr *mhdr;
+-      int msglen = recv(sockfd, toybuf, sizeof(toybuf), 0);
++      int msglen = netlink_recv(nl, toybuf, sizeof(toybuf));
+ 
+-      if ((msglen < 0) && (errno == EINTR || errno == EAGAIN)) continue;
++      if ((msglen < 0) && errno == EINTR) continue;
+       else if (msglen < 0) {
+         error_msg("netlink receive error %s", strerror(errno));
+-        xclose(sockfd);
++        netlink_close(nl);
+         return 1;
+       } else if (!msglen) {
+         error_msg("EOF on netlink");
+-        xclose(sockfd);
++        netlink_close(nl);
+         return 1;
+       }
+ 
+@@ -1781,20 +1751,20 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+           mhdr = NLMSG_NEXT(mhdr, msglen)) {
+         switch (mhdr->nlmsg_type) {
+           case NLMSG_DONE:
+-            xclose(sockfd);
++            netlink_close(nl);
+             return 0;
+           case NLMSG_ERROR:
+             {
+               struct nlmsgerr *merr = (struct nlmsgerr*)NLMSG_DATA(mhdr);
+ 
+-              if (merr->error == 0)  { xclose(sockfd); return 0; }
++              if (merr->error == 0)  { netlink_close(nl); return 0; }
+               if (mhdr->nlmsg_len < NLMSG_LENGTH(sizeof(struct nlmsgerr)))
+                 error_msg("ERROR truncated");
+               else {
+                 errno = -merr->error;
+                 perror_msg("RTNETLINK answers");
+               }
+-              xclose(sockfd);
++              netlink_close(nl);
+               return 1;
+             }
+           default:
+@@ -1803,7 +1773,7 @@ static int display_route_info(struct nlmsghdr *mhdr, char **argv)
+       } // End of for loop.
+     } // End of while loop.
+ 
+-    xclose(sockfd);
++    netlink_close(nl);
+   } else printf("%s\n",out);
+   return 0;
+ }
+@@ -1893,8 +1863,8 @@ static int route_get(char **argv)
+     mhdr->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+     mhdr->nlmsg_type  = RTM_GETROUTE;
+     mhdr->nlmsg_pid = 0;
+-    xclose(TT.sockfd);
+-    TT.sockfd = xsocket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
++    netlink_close(TT.nl);
++    TT.nl = xnetlink_open();
+     send_nlmesg(0, 0, 0, mhdr, mhdr->nlmsg_len);
+     filter_nlmesg(display_route_info, NULL);
+   }
+@@ -1914,6 +1884,7 @@ static int route_show_flush(char **argv)
+   } request;
+ 
+   if (*argv[-1] == 'f') TT.flush = 1;
++  if (TT.flush) linux_only();
+   if (TT.flush && !*argv) show_iproute_help();
+ 
+   gfilter.tb = RT_TABLE_MAIN;
+@@ -2036,6 +2007,7 @@ static int route_update(char **argv, unsigned int route_flags)
+   uint32_t addr[8] = {0,}, netmask = 0;
+   uint8_t len = 0;
+ 
++  linux_only();
+   struct arglist cmd_objectlist[] = {{"src", 0}, {"via", 1}, {"mtu", 2},
+     {"lock", 3}, {"protocol", 4}, {"table", 5}, {"dev", 6}, {"oif", 7},
+     {"to", 8}, {"metric", 9}, {NULL,-1}
+@@ -2442,6 +2414,7 @@ static int iprule(char **argv)
+     {"show", 1}, {NULL, -1}};
+   cmdobj ipcmd, cmdobjlist[] = {ruleupdate, rulelist};
+ 
++  linux_only();
+   if (!*argv) idx = 1;
+   else if ((idx = substring_to_idx(*argv++, options)) == -1)
+     show_iprule_help();
+@@ -2803,6 +2776,7 @@ static int iptunnel(char **argv)
+   };
+   cmdobj ipcmd, cmdobjlist[] = {tunnelupdate, tunnellist};
+ 
++  linux_only();
+   if (!*argv) idx = 1;
+   else if ((idx = substring_to_idx(*argv++, opts)) == -1)
+     show_iptunnel_help();
+@@ -2820,9 +2794,9 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
+ {
+   while (1) {
+     struct nlmsghdr *mhdr;
+-    int msglen = recv(TT.sockfd, TT.gbuf, MESG_LEN, 0);
++    int msglen = netlink_recv(TT.nl, TT.gbuf, MESG_LEN);
+ 
+-    if ((msglen < 0) && (errno == EINTR || errno == EAGAIN)) continue;
++    if ((msglen < 0) && errno == EINTR) continue;
+     else if (msglen < 0) {
+       error_msg("netlink receive error %s", strerror(errno));
+       return 1;
+@@ -2834,8 +2808,6 @@ static int filter_nlmesg(int (*fun)(struct nlmsghdr *mhdr, char **argv),
+     for (mhdr = (struct nlmsghdr*)TT.gbuf; NLMSG_OK(mhdr, msglen);
+         mhdr = NLMSG_NEXT(mhdr, msglen)) {
+       int err;
+-      if (mhdr->nlmsg_pid != getpid())
+-        continue;
+       switch (mhdr->nlmsg_type) {
+         case NLMSG_DONE:
+           return 0;
+@@ -2906,7 +2878,7 @@ void ip_main(void)
+     }
+   }
+ 
+-  TT.sockfd = xsocket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
++  TT.nl = xnetlink_open();
+ 
+   if (isip) {// only for ip
+     if (*optargv) {
+@@ -2925,7 +2897,7 @@ void ip_main(void)
+     ipcmd = cmdobjlist[idx];
+     toys.exitval = ipcmd(optargv);
+   }
+-  xclose(TT.sockfd);
++  netlink_close(TT.nl);
+   if (rtdsfield_init) free_alist(rt_dsfield);
+   if (rtrealms_init) free_alist(rt_realms);
+   if (rtscope_init) free_alist(rt_scope);
