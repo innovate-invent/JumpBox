@@ -55,6 +55,17 @@ if [ "$(id -u)" = 0 ]; then
   check ps-account "$(su -m nobody -c '/bin/sleep 303 & echo $!' | { read -r P; field user "$P"; })" nobody
 fi
 $T killall sleep; (sleep 5; kill -9 $S 2>/dev/null) & wait $S; check killall "$?" 143
+# Sessions served by the agent, without and with a terminal.
+mkdir keys; ssh-keygen -q -t ed25519 -N "" -f key; cp key.pub keys/authorized_keys
+session() {
+  timeout 20 ssh "$1" -i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o "ProxyCommand=$T agent -k $work/keys 2>/dev/null" x "$2" 2>/dev/null </dev/null | tr -d '\r'
+}
+check session "$(session -T 'uname -s; tty')" "FreeBSD
+not a tty"
+check session-terminal "$(session -tt '[ -c "$(tty)" ] && test -t 0 && echo terminal')" terminal
+check tty-name "$(session -tt "$T tty | cut -c1-9")" /dev/pts/
+check tty-not "$($T tty < /dev/null)" "not a tty"
 echo "$failures failed"
 rm -r "$work"
 [ "$failures" = 0 ]
