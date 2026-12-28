@@ -101,7 +101,18 @@ if ($ip -notmatch "(?m)^$($adapter.ifIndex): ") {
   "--- adapters"; Get-NetAdapter -IncludeHidden | Format-Table ifIndex, Name, InterfaceDescription, Status | Out-String
 }
 Check 'ip-refused' (Timed 30 $T 'ip link set Ethernet down') "ip: only for Linux: use this system's own command"
-Check 'ip-route-refused' (Timed 30 $T 'ip route') 'ip: RTNETLINK answers: Not supported'
+# Every route that Windows lists, and no others.
+$routes = @((Timed 30 $T 'ip route show table all') -split "\r?\n" | Where-Object { $_ })
+$wanted = @(Get-NetRoute)
+Check 'ip-route-count' $routes.Count $wanted.Count
+Check 'ip-routes' (@($wanted | Where-Object {
+  $destination = $_.DestinationPrefix -replace '^(0\.0\.0\.0|::)/0$', 'default' -replace '^([\d.]+)/32$', '$1' -replace '^(.*:.*)/128$', '$1'
+  $line = "(^| )$([regex]::Escape($destination)) "
+  if ($_.NextHop -notin '0.0.0.0', '::') { $line += "via $([regex]::Escape(($_.NextHop -replace '%.*'))) " }
+  $line += ".*metric $($_.RouteMetric + $_.InterfaceMetric)\b"
+  -not ($routes -match $line)
+} | ForEach-Object { $_.DestinationPrefix }) -join ' ') ''
+Check 'ip-route-get-refused' (Timed 30 $T 'ip route get 1.1.1.1') 'ip: RTNETLINK answers: Not supported'
 # The current user's own group, as Windows has no group database here.
 Check 'id-group' ((Timed 30 $T 'id -gn').Trim()) $env:USERNAME
 Check 'id' ((Timed 30 $T 'id') -match '^uid=(\d+)\((.+)\) gid=\1\(\2\) groups=\1\(\2\)\s*$') $true

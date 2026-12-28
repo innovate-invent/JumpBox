@@ -1,5 +1,7 @@
-// Answers to netlink requests from what getifaddrs() lists.
+// Answers to netlink requests from what getifaddrs() and the route backends
+// list.
 #include <arpa/inet.h>
+#include <cosmo.h>
 #include <errno.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
@@ -286,10 +288,123 @@ static int answer_addresses(struct netlink_answers *answers,
     sizeof(done)) == -1 ? -1 : 0;
 }
 
+// Whether address, of size bytes, is one of the machine's own, or the
+// broadcast address of one of its networks: RTN_LOCAL, RTN_BROADCAST or 0.
+static int own_address(const struct ifaddrs *list, int family,
+  const uint8_t *address, size_t size)
+{
+  static const uint8_t everyone[4] = {255, 255, 255, 255};
+
+  if (family == AF_INET && !memcmp(address, everyone, size))
+    return RTN_BROADCAST;
+
+  for (; list; list = list->ifa_next) {
+    size_t ignored;
+
+    if (list->ifa_addr->sa_family != family) continue;
+    if (!memcmp(address, address_bytes(list->ifa_addr, &ignored), size))
+      return RTN_LOCAL;
+    if (family == AF_INET && (list->ifa_flags & IFF_BROADCAST)
+      && list->ifa_broadaddr
+      && !memcmp(address, address_bytes(list->ifa_broadaddr, &ignored), size))
+      return RTN_BROADCAST;
+  }
+
+  return 0;
+}
+
+// Linux keeps the routes to the machine itself, and to many at once, in the
+// local table, which isn't shown unless asked for. Other systems have them
+// among the rest. Returns such a route's type, or 0.
+static int local_type(const struct netlink_route *route,
+  const struct ifaddrs *list)
+{
+  const uint8_t *bytes = route->destination;
+  int v4 = route->family == AF_INET;
+  size_t size = v4 ? 4 : 16;
+
+  if (route->type != RTN_UNICAST || route->has_gateway) return 0;
+  if (v4 ? route->bits >= 4 && (bytes[0]&0xf0) == 0xe0
+    : route->bits >= 8 && bytes[0] == 0xff) return RTN_MULTICAST;
+  if (v4 && route->bits >= 8 && bytes[0] == 127) return RTN_LOCAL;
+  if (route->bits != size*8) return 0;
+
+  return own_address(list, route->family, bytes, size);
+}
+
+int netlink_answer_routes(struct netlink_answers *answers,
+  const struct nlmsghdr *request, const struct ifaddrs *list,
+  const struct netlink_route *routes, size_t count)
+{
+  const struct rtgenmsg *wanted = NLMSG_DATA(request);
+  const struct netlink_route *route;
+  int done = 0;
+
+  for (route = routes; route < routes+count; route++) {
+    int own = local_type(route, list), v4 = route->family == AF_INET;
+    size_t size = v4 ? 4 : 16;
+    struct rtmsg info = {
+      .rtm_family = route->family,
+      .rtm_dst_len = route->bits,
+      .rtm_table = own ? RT_TABLE_LOCAL : RT_TABLE_MAIN,
+      .rtm_protocol = route->protocol,
+      .rtm_scope = RT_SCOPE_UNIVERSE,
+      .rtm_type = own ? own : route->type,
+    };
+    ssize_t offset;
+
+    if (wanted->rtgen_family && wanted->rtgen_family != route->family)
+      continue;
+
+    // Linux gives every IPv6 route the widest scope.
+    if (v4 && own == RTN_LOCAL) info.rtm_scope = RT_SCOPE_HOST;
+    else if (v4 && route->type == RTN_UNICAST && !route->has_gateway)
+      info.rtm_scope = RT_SCOPE_LINK;
+
+    offset = message_begin(answers, request, RTM_NEWROUTE, NLM_F_MULTI, &info,
+      sizeof(info));
+    if (offset == -1) return -1;
+    if ((route->bits && attribute_add(answers, offset, RTA_DST,
+        route->destination, size))
+      || (route->has_gateway && attribute_add(answers, offset, RTA_GATEWAY,
+        route->gateway, size))
+      // A route that leads nowhere needs no interface.
+      || (route->type == RTN_UNICAST && attribute_add(answers, offset, RTA_OIF,
+        &route->index, sizeof(route->index)))
+      || (route->metric && attribute_add(answers, offset, RTA_PRIORITY,
+        &route->metric, sizeof(route->metric)))) return -1;
+  }
+
+  return message_begin(answers, request, NLMSG_DONE, NLM_F_MULTI, &done,
+    sizeof(done)) == -1 ? -1 : 0;
+}
+
+static int answer_routes(struct netlink_answers *answers,
+  const struct nlmsghdr *request, const struct ifaddrs *list)
+{
+  struct netlink_route *routes;
+  ssize_t count;
+  int result;
+
+  // Choosing the route to one address is the system's business.
+  if ((request->nlmsg_flags & NLM_F_DUMP) != NLM_F_DUMP
+    || (!IsXnu() && !IsWindows()))
+    return message_error(answers, request, EOPNOTSUPP);
+
+  count = IsXnu() ? netlink_routes_xnu(&routes) : netlink_routes_nt(&routes);
+  if (count == -1) return -1;
+  result = netlink_answer_routes(answers, request, list, routes, count);
+  free(routes);
+
+  return result;
+}
+
 int netlink_answer(struct netlink_answers *answers, const void *data,
   size_t size)
 {
   const struct nlmsghdr *request = data;
+  int (*answer)(struct netlink_answers *answers,
+    const struct nlmsghdr *request, const struct ifaddrs *list);
   struct ifaddrs *list;
   int result;
 
@@ -301,12 +416,15 @@ int netlink_answer(struct netlink_answers *answers, const void *data,
 
     return -1;
   }
-  if (request->nlmsg_type != RTM_GETLINK && request->nlmsg_type != RTM_GETADDR)
-    return message_error(answers, request, EOPNOTSUPP);
+  switch (request->nlmsg_type) {
+    case RTM_GETLINK: answer = answer_links; break;
+    case RTM_GETADDR: answer = answer_addresses; break;
+    case RTM_GETROUTE: answer = answer_routes; break;
+    default: return message_error(answers, request, EOPNOTSUPP);
+  }
 
   if (getifaddrs(&list)) return -1;
-  result = (request->nlmsg_type == RTM_GETLINK ? answer_links
-    : answer_addresses)(answers, request, list);
+  result = answer(answers, request, list);
   freeifaddrs(list);
 
   return result;

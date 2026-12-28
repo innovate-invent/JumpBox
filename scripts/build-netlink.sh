@@ -9,9 +9,9 @@ BIN=/opt/cosmocc/bin
 WORK=/tmp/netlink-build
 rm -rf "$WORK"; mkdir -p "$WORK" "$OUT/.aarch64"
 cd "$WORK"
-SRCS=$(ls /src/netlink/*.c)
+SRCS=$(ls /src/netlink/*.c /src/sysctl/*.c)
 for f in $SRCS; do
-  cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/netlink \
+  cosmocc -Os -Wall -ffunction-sections -fdata-sections -I/src/netlink -I/src/sysctl \
     -c "$f" -o "$(basename "${f%.c}").o"
 done
 OBJS=$(for f in $SRCS; do echo "$(basename "${f%.c}").o"; done)

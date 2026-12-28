@@ -29,6 +29,7 @@ sleep 2 # s, until IPv6 has checked the addresses for duplicates
 CC="$BIN/$(uname -m)-unknown-cosmo-cc -Os -Wall -I/src/netlink -I/src/sysctl"
 SRCS="/src/netlink/*.c /src/sysctl/*.c"
 build $CC -o compare /src/tests/netlink.c $SRCS && run ./compare
+build $CC -o routes /src/tests/netlink-routes.c $SRCS && run ./routes
 # Cosmopolitan's own names for the systems are macros, so another system is
 # chosen by the preprocessor, for this file alone.
 build $CC -include cosmo.h -include /src/tests/netlink-elsewhere.h -c -o netlink.o /src/netlink/netlink.c &&

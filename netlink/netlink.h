@@ -1,7 +1,7 @@
 // A NETLINK_ROUTE socket on every system. Linux and FreeBSD (13.2 and later)
-// have one in the kernel. On macOS and Windows, requests for interfaces and
-// addresses are answered here, and others get EOPNOTSUPP in an NLMSG_ERROR
-// message, as from a kernel.
+// have one in the kernel. On macOS and Windows, requests for interfaces,
+// addresses and lists of routes are answered here, and others get EOPNOTSUPP
+// in an NLMSG_ERROR message, as from a kernel.
 #ifndef JUMPBOX_NETLINK_H
 #define JUMPBOX_NETLINK_H
 

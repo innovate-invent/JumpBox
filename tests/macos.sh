@@ -87,7 +87,12 @@ check ip-mtu "$($T ip link show lo0 2>&1 | awk 'NR == 1 {print $5}')" "$(ifconfi
 check ip-hardware "$($T ip link show en0 2>&1 | awk '$1 == "link/ether" {print $2}')" "$(ifconfig en0 | awk '$1 == "ether" {print $2}')"
 check ip-statistics "$($T ip -s link show lo0 2>&1 | awk '/RX:/ {getline; print ($1 > 0)}')" 1
 check ip-refused "$($T ip link set lo0 down 2>&1)" "ip: only for Linux: use this system's own command"
-check ip-route-refused "$($T ip route 2>&1 | grep -c 'RTNETLINK answers: .*upported')" 1
+check ip-route-layout "$(cc -fsyntax-only -I"$src/netlink" "$src/tests/netlink-macos-layout.c" 2>&1)" ""
+check ip-route-default "$($T ip -4 route show default 2>&1 | awk '{print $3, $5}')" "$(route -n get default | awk '/gateway:/ {g = $2} /interface:/ {print g, $2}')"
+network=$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_interface("/".join(sys.argv[1:])).network)' "$(ipconfig getifaddr en0)" "$(ipconfig getoption en0 subnet_mask)")
+check ip-route-network "$($T ip -4 route 2>&1 | grep -c "^$network dev en0 scope link")" 1
+check ip-route-local "$($T ip route show table local 2>&1 | grep -c "^local $(ipconfig getifaddr en0) ")" 1
+check ip-route-get-refused "$($T ip route get 1.1.1.1 2>&1 | grep -c 'RTNETLINK answers: .*upported')" 1
 # Processes, which JumpBox's process backend lists on macOS.
 /bin/sleep 300 & S=$!
 check ps "$($T ps -o pid= -p $S 2>&1 | tr -d ' ')" $S
