@@ -92,8 +92,14 @@ $wanted = @(Get-NetIPAddress | Where-Object { $_.AddressState -eq 'Preferred' } 
 Check 'ip-addresses' (@($wanted | Where-Object { $ip -notmatch "(?m)^    inet6? $([regex]::Escape($_)) " }).Count) 0
 Check 'ip-loopback' ($ip -match "(?m)^$($loopback.InterfaceIndex): \S+: <\S*LOOPBACK\S*> ") $true
 Check 'ip-full-name' ($ip -match "(?m)^    alias $([regex]::Escape($loopback.InterfaceAlias))\r?$") $true
-$adapter = Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1
+# Windows lists only adapters that carry IP, which leaves out the hardware half
+# of a virtual machine's accelerated adapter.
+$adapter = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and (Get-NetIPAddress -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue) } | Select-Object -First 1
 Check 'ip-hardware' ($ip -match "(?m)^$($adapter.ifIndex): .*[\r\n]+    link/ether $($adapter.MacAddress.ToLower() -replace '-', ':')") $true
+if ($ip -notmatch "(?m)^$($adapter.ifIndex): ") {
+  "--- jumpbox ip addr"; $ip -replace '(?m)^    inet.*$', '    (address)'
+  "--- adapters"; Get-NetAdapter -IncludeHidden | Format-Table ifIndex, Name, InterfaceDescription, Status | Out-String
+}
 Check 'ip-refused' (Timed 30 $T 'ip link set Ethernet down') "ip: only for Linux: use this system's own command"
 Check 'ip-route-refused' (Timed 30 $T 'ip route') 'ip: RTNETLINK answers: Not supported'
 # The current user's own group, as Windows has no group database here.
